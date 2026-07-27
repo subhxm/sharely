@@ -65,11 +65,11 @@ export async function sha256Hex(data: Blob | ArrayBuffer | string): Promise<stri
 export async function encryptChunk(
   key: CryptoKey,
   chunk: ArrayBuffer,
-  fileId: string,
+  transferId: string,
   chunkIndex: number
 ): Promise<ArrayBuffer> {
   const nonce = crypto.getRandomValues(new Uint8Array(12));
-  const aad = encoder.encode(`${fileId}:${chunkIndex}`);
+  const aad = encoder.encode(`${transferId}:${chunkIndex}`);
   const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: aad }, key, chunk);
   const out = new Uint8Array(12 + encrypted.byteLength);
   out.set(nonce, 0);
@@ -80,13 +80,13 @@ export async function encryptChunk(
 export async function decryptChunk(
   key: CryptoKey,
   payload: ArrayBuffer,
-  fileId: string,
+  transferId: string,
   chunkIndex: number
 ): Promise<ArrayBuffer> {
   const bytes = new Uint8Array(payload);
   const nonce = bytes.slice(0, 12);
   const encrypted = bytes.slice(12);
-  const aad = encoder.encode(`${fileId}:${chunkIndex}`);
+  const aad = encoder.encode(`${transferId}:${chunkIndex}`);
   return crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce, additionalData: aad }, key, encrypted);
 }
 

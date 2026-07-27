@@ -51,7 +51,7 @@ export class SignalRoom extends DurableObject<Env> {
       const peer: SignalPeer = {
         peerId: parsed.peerId,
         publicKey: parsed.publicKey,
-        role: parsed.role,
+        role: parsed.role ?? "peer",
         joinedAt: Date.now()
       };
       this.peers.set(ws, peer);
@@ -71,8 +71,8 @@ export class SignalRoom extends DurableObject<Env> {
       return;
     }
 
-    const sender = this.peers.get(ws) ?? this.deserializePeer(ws);
-    if (!sender || parsed.from !== sender.peerId) {
+    const peer = this.peers.get(ws) ?? this.deserializePeer(ws);
+    if (!peer || parsed.from !== peer.peerId) {
       this.send(ws, { type: "error", code: "not_joined", message: "Join the room before relaying." });
       return;
     }

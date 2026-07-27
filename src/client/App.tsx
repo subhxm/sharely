@@ -23,17 +23,17 @@ import { createTransferRuntime, type TransferProgress, type TransferRuntime } fr
 import { addTransfer, listTransfers } from "./lib/history";
 import { connectSignaling, type SignalingSession } from "./lib/signaling";
 import { createPeerRuntime, handleSignal, type PeerRuntime } from "./lib/webrtc";
-import type { ChatMessage, LocalTransfer, PeerRole, SignalPeer, SignalServerMessage } from "../shared/protocol";
+import type { ChatMessage, LocalTransfer, SignalPeer, SignalServerMessage } from "../shared/protocol";
 import { isRoomCode, normalizeRoomCode } from "../shared/room";
 
-type AppMode = "home" | "send" | "receive";
+type AppMode = "home" | "room";
 
 export function App() {
   const routeRoom = useMemo(() => {
     const match = window.location.pathname.match(/^\/r\/([A-Za-z0-9]{6})/);
     return match ? normalizeRoomCode(match[1]) : "";
   }, []);
-  const [mode, setMode] = useState<AppMode>(routeRoom ? "receive" : "home");
+  const [mode, setMode] = useState<AppMode>(routeRoom ? "room" : "home");
   const [roomCode, setRoomCode] = useState(routeRoom);
   const [roomToken, setRoomToken] = useState("");
   const [shareUrl, setShareUrl] = useState(routeRoom ? window.location.href : "");
@@ -42,14 +42,13 @@ export function App() {
   const [files, setFiles] = useState<File[]>([]);
   const [status, setStatus] = useState("Ready");
   const [error, setError] = useState("");
-  const [progress, setProgress] = useState<TransferProgress | undefined>();
+  const [transfers, setTransfers] = useState<TransferProgress[]>([]);
   const [fingerprint, setFingerprint] = useState("");
   const [history, setHistory] = useState<LocalTransfer[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [chatDraft, setChatDraft] = useState("");
   const [channelReady, setChannelReady] = useState(false);
   const [copied, setCopied] = useState(false);
-  const roleRef = useRef<PeerRole>("sender");
   const signalingRef = useRef<SignalingSession | null>(null);
   const peerRef = useRef<PeerRuntime | null>(null);
   const transferRef = useRef<TransferRuntime | null>(null);
@@ -77,13 +76,12 @@ export function App() {
     try {
       setError("");
       setStatus("Creating private room");
-      roleRef.current = "sender";
       const room = await createRoom();
       setRoomCode(room.roomCode);
       setRoomToken(room.roomToken);
       setShareUrl(room.shareUrl);
-      setMode("send");
-      await connect(room.roomCode, "sender");
+      setMode("room");
+      await connect(room.roomCode);
       window.history.replaceState({}, "", `/r/${room.roomCode}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Room creation failed.");
@@ -98,29 +96,28 @@ export function App() {
       setStatus("Checking room");
       const room = await validateRoom(normalized);
       if (!room.exists) throw new Error("Room not found or expired.");
-      roleRef.current = "receiver";
       setRoomCode(normalized);
-      setMode("receive");
-      await connect(normalized, "receiver");
+      setMode("room");
+      await connect(normalized);
       window.history.replaceState({}, "", `/r/${normalized}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not join the room.");
     }
   }
 
-  async function connect(code: string, role: PeerRole) {
+  async function connect(code: string) {
     let runtime: PeerRuntime | undefined;
     const pendingSignals: SignalServerMessage[] = [];
-    const signaling = await connectSignaling(code, role, handleSignalMessage, setStatus);
+    const signaling = await connectSignaling(code, handleSignalMessage, setStatus);
     signalingRef.current = signaling;
 
     async function handleSignalMessage(message: SignalServerMessage) {
       if (message.type === "joined") {
         setStatus(message.peers.length ? "Peer found" : "Waiting for peer");
-        const target = message.peers.find((peer) => peer.role !== role);
-        if (target) await startPeer(target);
-      } else if (message.type === "peer-joined" && message.peer.role !== role) {
-        await startPeer(message.peer);
+        const target = message.peers[0];
+        if (target) await startPeer(target, false);
+      } else if (message.type === "peer-joined") {
+        await startPeer(message.peer, true);
       } else if (
         message.type === "offer" ||
         message.type === "answer" ||
@@ -138,25 +135,34 @@ export function App() {
       }
     }
 
-    async function startPeer(peer: SignalPeer) {
+    async function startPeer(peer: SignalPeer, shouldCreateOffer: boolean) {
       if (runtime) return;
       remotePeerRef.current = peer;
       setStatus("Building encrypted peer link");
       runtime = await createPeerRuntime(
-        role,
+        shouldCreateOffer,
         signaling.keys,
         signaling,
         peer,
         (channel, session) => {
           setFingerprint(session.fingerprint);
           setStatus("Secure channel ready");
-          const transfer = createTransferRuntime(channel, session.aesKey, setProgress, saveDownload, (message) => {
-            setMessages((current) => [...current, message]);
-          });
+          const transfer = createTransferRuntime(
+            channel,
+            session.aesKey,
+            signaling.peerId,
+            peer.peerId,
+            updateTransfer,
+            saveDownload,
+            (message) => {
+              setMessages((current) => [...current, message]);
+            },
+            persistTransferRecord
+          );
           transferRef.current = transfer;
           setChannelReady(true);
           channel.onmessage = (event) => void transfer.handleMessage(event.data as string | ArrayBuffer);
-          if (role === "sender" && filesRef.current.length > 0) void transfer.sendFiles(filesRef.current);
+          if (filesRef.current.length > 0) void transfer.sendFiles(filesRef.current);
         },
         setStatus
       );
@@ -184,54 +190,49 @@ export function App() {
   }
 
   function generateSmartDraft() {
-    const draft = buildSmartDraft(filesRef.current, progress, mode);
+    const draft = buildSmartDraft(filesRef.current, transfers);
     setChatDraft(draft);
   }
 
-  async function saveDownload(blob: Blob, name: string, hash: string) {
+  function updateTransfer(next: TransferProgress) {
+    setTransfers((current) => {
+      const index = current.findIndex((item) => item.transferId === next.transferId);
+      if (index === -1) return [next, ...current];
+      const updated = [...current];
+      updated[index] = next;
+      return updated;
+    });
+  }
+
+  function saveDownload(blob: Blob, name: string) {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
     anchor.download = name;
     anchor.click();
     URL.revokeObjectURL(url);
-    const record: LocalTransfer = {
-      id: crypto.randomUUID(),
-      direction: "received",
-      fileName: name,
-      fileSize: blob.size,
-      mimeType: blob.type,
-      hash,
-      roomCode,
-      timestamp: Date.now(),
-      status: "completed"
-    };
-    await addTransfer(record);
-    setHistory(await listTransfers());
   }
 
-  async function persistSentRecord() {
-    if (!progress || progress.state !== "complete") return;
-    const file = files.find((candidate) => candidate.name === progress.fileName);
-    if (!file) return;
+  async function persistTransferRecord(transfer: {
+    direction: "sent" | "received";
+    fileName: string;
+    fileSize: number;
+    mimeType: string;
+    hash: string;
+  }) {
     await addTransfer({
       id: crypto.randomUUID(),
-      direction: "sent",
-      fileName: file.name,
-      fileSize: file.size,
-      mimeType: file.type,
-      hash: "verified-by-receiver",
+      direction: transfer.direction,
+      fileName: transfer.fileName,
+      fileSize: transfer.fileSize,
+      mimeType: transfer.mimeType,
+      hash: transfer.hash,
       roomCode,
       timestamp: Date.now(),
       status: "completed"
     });
     setHistory(await listTransfers());
   }
-
-  useEffect(() => {
-    void persistSentRecord();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [progress?.state]);
 
   function reset() {
     if (roomCode && roomToken) void deleteRoom(roomCode, roomToken);
@@ -248,7 +249,7 @@ export function App() {
     setQr("");
     filesRef.current = [];
     setFiles([]);
-    setProgress(undefined);
+    setTransfers([]);
     setMessages([]);
     setChatDraft("");
     setChannelReady(false);
@@ -279,10 +280,10 @@ export function App() {
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <button className="primary-action bg-coral" onClick={startSender}>
-                  <Upload aria-hidden /> Send files
+                  <Upload aria-hidden /> Start sharing
                 </button>
                 <label className="primary-action cursor-pointer bg-sky">
-                  <FilePlus2 aria-hidden /> Pick and send
+                  <FilePlus2 aria-hidden /> Pick files
                   <input
                     className="sr-only"
                     type="file"
@@ -306,7 +307,7 @@ export function App() {
                   aria-label="Room code"
                 />
                 <button className="secondary-action bg-violet text-white" onClick={() => void startReceiver()}>
-                  <LinkIcon aria-hidden /> Receive files
+                  <LinkIcon aria-hidden /> Join room
                 </button>
               </div>
               <HistoryList history={history} />
@@ -319,32 +320,33 @@ export function App() {
             <section className="brutal-panel bg-white p-5 sm:p-6">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="label">{mode === "send" ? "Send room" : "Receive room"}</p>
+                  <p className="label">Private room</p>
                   <div className="room-code mt-3">{roomCode}</div>
                 </div>
                 <button className="icon-button" onClick={reset} aria-label="Start over">
                   <RotateCcw aria-hidden />
                 </button>
               </div>
-              {mode === "send" && (
-                <div className="mt-5 grid gap-4 sm:grid-cols-[auto_1fr]">
-                  <div className="qr-box">{qr ? <img src={qr} alt="Room QR code" /> : <QrCode />}</div>
-                  <div className="flex flex-col gap-3">
+              <div className="mt-5 grid gap-4 sm:grid-cols-[auto_1fr]">
+                {shareUrl && <div className="qr-box">{qr ? <img src={qr} alt="Room QR code" /> : <QrCode />}</div>}
+                <div className="flex flex-col gap-3">
+                  {shareUrl && (
                     <button className="secondary-action bg-sky" onClick={copyShareLink}>
                       {copied ? <Check aria-hidden /> : <Copy aria-hidden />} {copied ? "Copied" : "Copy link"}
                     </button>
-                    <label className="secondary-action cursor-pointer bg-acid">
-                      <FilePlus2 aria-hidden /> Add files
-                      <input
-                        className="sr-only"
-                        type="file"
-                        multiple
-                        onChange={(event) => void sendSelectedFiles(event.currentTarget.files)}
-                      />
-                    </label>
-                  </div>
+                  )}
+                  <label className="secondary-action cursor-pointer bg-acid">
+                    <FilePlus2 aria-hidden /> Send File
+                    <input
+                      className="sr-only"
+                      type="file"
+                      multiple
+                      disabled={!channelReady}
+                      onChange={(event) => void sendSelectedFiles(event.currentTarget.files)}
+                    />
+                  </label>
                 </div>
-              )}
+              </div>
               <div className="mt-5 rounded-none border-4 border-ink bg-paper p-4">
                 <div className="flex items-center gap-2 font-black">
                   <ShieldCheck aria-hidden className="h-5 w-5" /> Secure channel
@@ -355,11 +357,13 @@ export function App() {
 
             <section className="brutal-panel bg-white p-5 sm:p-6">
               <TransferPanel
-                progress={progress}
+                transfers={transfers}
                 files={files}
-                onPause={() => transferRef.current?.pause()}
-                onResume={() => transferRef.current?.resume()}
-                onCancel={() => transferRef.current?.cancel()}
+                channelReady={channelReady}
+                onSelectFiles={sendSelectedFiles}
+                onPause={(transferId) => transferRef.current?.pause(transferId)}
+                onResume={(transferId) => transferRef.current?.resume(transferId)}
+                onCancel={(transferId) => transferRef.current?.cancel(transferId)}
               />
               <ChatPanel
                 messages={messages}
@@ -384,7 +388,7 @@ export function App() {
   );
 }
 
-function buildSmartDraft(files: File[], progress: TransferProgress | undefined, mode: AppMode): string {
+function buildSmartDraft(files: File[], transfers: TransferProgress[]): string {
   if (files.length > 0) {
     const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
     const names = files
@@ -395,8 +399,9 @@ function buildSmartDraft(files: File[], progress: TransferProgress | undefined, 
     return `Sharing ${files.length} file${files.length === 1 ? "" : "s"} (${formatBytes(totalBytes)}): ${names}${more}. Please confirm once the download finishes.`;
   }
 
-  if (progress) {
-    return `I am ${mode === "send" ? "sending" : "receiving"} ${progress.fileName}. Current status: ${progress.state}.`;
+  const active = transfers.find((transfer) => transfer.state === "transferring" || transfer.state === "offered");
+  if (active) {
+    return `I am ${active.direction === "sent" ? "sending" : "receiving"} ${active.fileName}. Current status: ${active.state}.`;
   }
 
   return "I am connected in this private Sharely room. Send a note here while the file transfer is running.";
@@ -415,60 +420,113 @@ function Header({ status }: { status: string }) {
 }
 
 function TransferPanel({
-  progress,
+  transfers,
   files,
+  channelReady,
+  onSelectFiles,
   onPause,
   onResume,
   onCancel
 }: {
-  progress?: TransferProgress;
+  transfers: TransferProgress[];
   files: File[];
-  onPause(): void;
-  onResume(): void;
-  onCancel(): void;
+  channelReady: boolean;
+  onSelectFiles(files: FileList | null): void;
+  onPause(transferId: string): void;
+  onResume(transferId: string): void;
+  onCancel(transferId: string): void;
 }) {
-  const done = progress ? Math.max(progress.sentBytes, progress.receivedBytes) : 0;
-  const percent = progress ? Math.round((done / progress.totalBytes) * 100) : 0;
   return (
     <div>
-      <p className="label">Transfer</p>
-      <div className="mt-4 border-4 border-ink bg-paper p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-2xl font-black">{progress?.fileName ?? "Waiting for files"}</h2>
-            <p className="mt-1 font-bold">
-              {progress ? `${formatBytes(done)} of ${formatBytes(progress.totalBytes)}` : `${files.length} queued`}
-            </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="label">Transfers</p>
+        <label className="mini-action cursor-pointer bg-acid">
+          <FilePlus2 aria-hidden /> Send File
+          <input
+            className="sr-only"
+            type="file"
+            multiple
+            disabled={!channelReady}
+            onChange={(event) => onSelectFiles(event.currentTarget.files)}
+          />
+        </label>
+      </div>
+      <div className="mt-4 grid gap-3">
+        {transfers.length === 0 && (
+          <div className="border-4 border-ink bg-paper p-4">
+            <h2 className="text-2xl font-black">Ready for files</h2>
+            <p className="mt-1 font-bold">{channelReady ? `${files.length} queued` : "Waiting for secure channel"}</p>
           </div>
-          <span className="border-4 border-ink bg-acid px-3 py-1 font-black uppercase">
-            {progress?.state ?? "idle"}
-          </span>
+        )}
+        {transfers.map((transfer) => (
+          <TransferCard
+            key={transfer.transferId}
+            transfer={transfer}
+            onPause={onPause}
+            onResume={onResume}
+            onCancel={onCancel}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function TransferCard({
+  transfer,
+  onPause,
+  onResume,
+  onCancel
+}: {
+  transfer: TransferProgress;
+  onPause(transferId: string): void;
+  onResume(transferId: string): void;
+  onCancel(transferId: string): void;
+}) {
+  const done = Math.max(transfer.sentBytes, transfer.receivedBytes);
+  const percent = transfer.totalBytes > 0 ? Math.round((done / transfer.totalBytes) * 100) : 100;
+  return (
+    <div className="border-4 border-ink bg-paper p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="truncate text-2xl font-black">{transfer.fileName}</h2>
+          <p className="mt-1 font-bold">
+            {transfer.direction} - {formatBytes(done)} of {formatBytes(transfer.totalBytes)}
+          </p>
         </div>
-        <div
-          className="mt-5 h-8 border-4 border-ink bg-white"
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={percent}
-        >
-          <div className="h-full bg-violet" style={{ width: `${Math.min(100, percent)}%` }} />
-        </div>
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          <Metric label="Speed" value={formatSpeed(progress?.speed ?? 0)} />
-          <Metric label="ETA" value={formatEta(progress?.eta ?? 0)} />
-          <Metric label="Done" value={`${percent || 0}%`} />
-        </div>
-        <div className="mt-4 flex flex-wrap gap-3">
-          <button className="mini-action" onClick={onPause}>
+        <span className="border-4 border-ink bg-acid px-3 py-1 font-black uppercase">{transfer.state}</span>
+      </div>
+      <div
+        className="mt-5 h-8 border-4 border-ink bg-white"
+        role="progressbar"
+        aria-label={`${transfer.fileName} progress`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+      >
+        <div className="h-full bg-violet" style={{ width: `${Math.min(100, percent)}%` }} />
+      </div>
+      <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        <Metric label="Speed" value={formatSpeed(transfer.speed)} />
+        <Metric label="ETA" value={formatEta(transfer.eta)} />
+        <Metric label="Done" value={`${percent || 0}%`} />
+      </div>
+      <div className="mt-4 flex flex-wrap gap-3">
+        {transfer.direction === "sent" && transfer.state !== "complete" && transfer.state !== "cancelled" && (
+          <>
+            <button className="mini-action" onClick={() => onPause(transfer.transferId)}>
             <Pause aria-hidden /> Pause
-          </button>
-          <button className="mini-action" onClick={onResume}>
-            <Play aria-hidden /> Resume
-          </button>
-          <button className="mini-action bg-coral" onClick={onCancel}>
+            </button>
+            <button className="mini-action" onClick={() => onResume(transfer.transferId)}>
+              <Play aria-hidden /> Resume
+            </button>
+          </>
+        )}
+        {transfer.state !== "complete" && transfer.state !== "cancelled" && (
+          <button className="mini-action bg-coral" onClick={() => onCancel(transfer.transferId)}>
             <X aria-hidden /> Cancel
           </button>
-        </div>
+        )}
       </div>
     </div>
   );

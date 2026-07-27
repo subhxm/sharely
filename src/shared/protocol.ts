@@ -1,4 +1,4 @@
-export type PeerRole = "sender" | "receiver";
+export type PeerRole = "peer" | "sender" | "receiver";
 
 export interface RoomRecord {
   roomCode: string;
@@ -34,7 +34,7 @@ export interface SerializableIceCandidate {
 }
 
 export type SignalClientMessage =
-  | { type: "join"; roomCode: string; peerId: string; publicKey: string; role: PeerRole }
+  | { type: "join"; roomCode: string; peerId: string; publicKey: string; role?: PeerRole }
   | { type: "offer"; from: string; to: string; sdp: SerializableSessionDescription }
   | { type: "answer"; from: string; to: string; sdp: SerializableSessionDescription }
   | { type: "ice-candidate"; from: string; to: string; candidate: SerializableIceCandidate }
@@ -53,27 +53,31 @@ export type SignalServerMessage =
 export interface SignalPeer {
   peerId: string;
   publicKey: string;
-  role: PeerRole;
+  role?: PeerRole;
   joinedAt: number;
 }
 
 export type TransferControl =
   | {
       type: "file-offer";
-      fileId: string;
+      transferId: string;
       name: string;
       size: number;
       mime: string;
       chunks: number;
       hash: string;
+      senderPeerId: string;
+      receiverPeerId: string;
     }
-  | { type: "file-accept"; fileId: string }
-  | { type: "file-reject"; fileId: string; reason: string }
-  | { type: "file-complete"; fileId: string; hash: string }
-  | { type: "file-cancel"; fileId: string }
-  | { type: "ack"; fileId: string; chunkIndex: number }
-  | { type: "transfer-paused"; fileId: string }
-  | { type: "transfer-resumed"; fileId: string }
+  | { type: "file-accept"; transferId: string }
+  | { type: "file-reject"; transferId: string; reason: string }
+  | { type: "file-start"; transferId: string }
+  | { type: "file-chunk"; transferId: string; chunkIndex: number }
+  | { type: "file-complete"; transferId: string; hash: string }
+  | { type: "file-cancel"; transferId: string }
+  | { type: "ack"; transferId: string; chunkIndex: number }
+  | { type: "transfer-paused"; transferId: string }
+  | { type: "transfer-resumed"; transferId: string }
   | { type: "chat-message"; id: string; body: string; sentAt: number };
 
 export interface ChatMessage {

@@ -8,7 +8,17 @@ describe("signalling protocol validation", () => {
       roomCode: "ABC234",
       peerId: "peer-123456",
       publicKey: "public-key-material",
-      role: "sender"
+      role: "peer"
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it("accepts role-neutral join messages", () => {
+    const result = signalClientMessageSchema.safeParse({
+      type: "join",
+      roomCode: "ABC234",
+      peerId: "peer-123456",
+      publicKey: "public-key-material"
     });
     expect(result.success).toBe(true);
   });
@@ -19,7 +29,7 @@ describe("signalling protocol validation", () => {
       roomCode: "IO0L11",
       peerId: "peer-123456",
       publicKey: "public-key-material",
-      role: "receiver"
+      role: "peer"
     });
     expect(result.success).toBe(false);
   });

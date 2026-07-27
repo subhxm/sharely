@@ -1,5 +1,5 @@
 import { DATA_CHANNEL_LABEL, ICE_SERVERS } from "../../shared/constants";
-import type { PeerRole, SignalPeer, SignalServerMessage } from "../../shared/protocol";
+import type { SignalPeer, SignalServerMessage } from "../../shared/protocol";
 import { deriveSession, type DerivedSession, type SessionKeys } from "./crypto";
 import type { SignalingSession } from "./signaling";
 
@@ -10,7 +10,7 @@ export interface PeerRuntime {
 }
 
 export async function createPeerRuntime(
-  role: PeerRole,
+  shouldCreateOffer: boolean,
   localKeys: SessionKeys,
   signaling: SignalingSession,
   remotePeer: SignalPeer,
@@ -41,7 +41,7 @@ export async function createPeerRuntime(
   channel.onopen = () => onChannel(channel, session);
   channel.onclose = () => onStatus("Data channel closed");
 
-  if (role === "sender") {
+  if (shouldCreateOffer) {
     const offer = await connection.createOffer();
     await connection.setLocalDescription(offer);
     signaling.send({ type: "offer", from: signaling.peerId, to: remotePeer.peerId, sdp: offer });

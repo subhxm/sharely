@@ -7,7 +7,7 @@ export const roomCodeSchema = z
   .length(ROOM_CODE_LENGTH)
   .regex(/^[A-HJ-NP-Z2-9]+$/);
 
-export const peerRoleSchema = z.union([z.literal("sender"), z.literal("receiver")]);
+export const peerRoleSchema = z.union([z.literal("peer"), z.literal("sender"), z.literal("receiver")]);
 
 export const signalClientMessageSchema = z.discriminatedUnion("type", [
   z.object({
@@ -15,7 +15,7 @@ export const signalClientMessageSchema = z.discriminatedUnion("type", [
     roomCode: roomCodeSchema,
     peerId: z.string().min(8).max(64),
     publicKey: z.string().min(16),
-    role: peerRoleSchema
+    role: peerRoleSchema.optional()
   }),
   z.object({
     type: z.literal("offer"),

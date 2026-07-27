@@ -16,6 +16,14 @@ export default tseslint.config(
     }
   },
   {
+    files: ["scripts/**/*.mjs"],
+    languageOptions: {
+      globals: {
+        process: "readonly"
+      }
+    }
+  },
+  {
     ignores: ["dist", "node_modules", ".wrangler"]
   }
 );

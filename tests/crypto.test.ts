@@ -15,8 +15,8 @@ describe("crypto helpers", () => {
     const bobSession = await deriveSession(bob.privateKey, alice.publicKey);
     const plaintext = new TextEncoder().encode("sharely transfer").buffer;
 
-    const encrypted = await encryptChunk(aliceSession.aesKey, plaintext, "file-1", 0);
-    const decrypted = await decryptChunk(bobSession.aesKey, encrypted, "file-1", 0);
+    const encrypted = await encryptChunk(aliceSession.aesKey, plaintext, "transfer-1", 0);
+    const decrypted = await decryptChunk(bobSession.aesKey, encrypted, "transfer-1", 0);
 
     expect(new TextDecoder().decode(decrypted)).toBe("sharely transfer");
     expect(aliceSession.fingerprint).toBe(bobSession.fingerprint);

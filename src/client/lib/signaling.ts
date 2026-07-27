@@ -1,4 +1,4 @@
-import type { PeerRole, SignalClientMessage, SignalServerMessage } from "../../shared/protocol";
+import type { SignalClientMessage, SignalServerMessage } from "../../shared/protocol";
 import { makePeerId } from "../../shared/room";
 import { socketUrl } from "./api";
 import { createSessionKeys, type SessionKeys } from "./crypto";
@@ -13,7 +13,6 @@ export interface SignalingSession {
 
 export async function connectSignaling(
   roomCode: string,
-  role: PeerRole,
   onMessage: (message: SignalServerMessage) => void,
   onStatus: (status: string) => void
 ): Promise<SignalingSession> {
@@ -25,7 +24,7 @@ export async function connectSignaling(
     const timeout = window.setTimeout(() => reject(new Error("Signalling timed out.")), 10_000);
     socket.onopen = () => {
       window.clearTimeout(timeout);
-      socket.send(JSON.stringify({ type: "join", roomCode, peerId, publicKey: keys.publicKey, role }));
+      socket.send(JSON.stringify({ type: "join", roomCode, peerId, publicKey: keys.publicKey, role: "peer" }));
       onStatus("Signalling connected");
       resolve();
     };
