@@ -1,3 +1,5 @@
+import type { GameId, RoomVisibility } from "./games";
+
 export type PeerRole = "peer" | "sender" | "receiver";
 
 export interface RoomRecord {
@@ -6,6 +8,10 @@ export interface RoomRecord {
   tokenHash: string;
   createdAt: number;
   expiresAt: number;
+  roomType?: "chat" | "game";
+  gameId?: GameId;
+  visibility?: RoomVisibility;
+  maxPlayers?: number;
 }
 
 export interface CreateRoomResponse {
@@ -15,10 +21,37 @@ export interface CreateRoomResponse {
   ttl: number;
 }
 
+export interface CreateGameRoomRequest {
+  gameId: GameId;
+  visibility: RoomVisibility;
+  maxPlayers: number;
+}
+
+export interface CreateGameRoomResponse extends CreateRoomResponse {
+  gameId: GameId;
+  visibility: RoomVisibility;
+  maxPlayers: number;
+}
+
+export interface GameRoomListing {
+  roomCode: string;
+  gameId: GameId;
+  maxPlayers: number;
+  currentPlayers: number;
+  createdAt: number;
+  expiresAt: number;
+  shareUrl: string;
+}
+
 export interface ValidateRoomResponse {
   exists: boolean;
   peerCount: number;
   ttl: number;
+  roomType?: "chat" | "game";
+  gameId?: GameId;
+  visibility?: RoomVisibility;
+  maxPlayers?: number;
+  currentPlayers?: number;
 }
 
 export interface SerializableSessionDescription {
@@ -41,7 +74,7 @@ export type SignalClientMessage =
   | { type: "ping"; at: number };
 
 export type SignalServerMessage =
-  | { type: "joined"; roomCode: string; peerId: string; peers: SignalPeer[] }
+  | { type: "joined"; roomCode: string; peerId: string; joinedAt: number; peers: SignalPeer[] }
   | { type: "peer-joined"; peer: SignalPeer }
   | { type: "peer-left"; peerId: string }
   | { type: "offer"; from: string; sdp: SerializableSessionDescription }
@@ -78,13 +111,27 @@ export type TransferControl =
   | { type: "ack"; transferId: string; chunkIndex: number }
   | { type: "transfer-paused"; transferId: string }
   | { type: "transfer-resumed"; transferId: string }
-  | { type: "chat-message"; id: string; body: string; sentAt: number };
+  | { type: "chat-message"; id: string; body: string; sentAt: number; kind?: "text" | "sticker" }
+  | { type: "chat-reaction"; messageId: string; emoji: string; peerId: string; active: boolean };
+
+export interface ChatReaction {
+  emoji: string;
+  peerId: string;
+}
+
+export interface ChatReactionUpdate {
+  messageId: string;
+  reaction: ChatReaction;
+  active: boolean;
+}
 
 export interface ChatMessage {
   id: string;
   body: string;
   sentAt: number;
   direction: "sent" | "received" | "system";
+  kind?: "text" | "sticker";
+  reactions?: ChatReaction[];
 }
 
 export interface LocalTransfer {

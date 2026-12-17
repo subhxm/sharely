@@ -1,6 +1,6 @@
 # Sharely
 
-Sharely is a free-tier-friendly, no-account, browser-to-browser file transfer and chat app. This repository contains the Phase 1 MVP foundation from `sharely-prd.md`: React UI, Worker room APIs, Durable Object WebSocket signalling, WebRTC DataChannel transfer, application-layer chunk encryption, P2P room chat, smart local transfer drafts, and local-only transfer history.
+Sharely is a no-account, browser-to-browser sharing workspace. It combines one-to-one chat and file transfer with small multiplayer game rooms, using Cloudflare only for room discovery and WebRTC signalling.
 
 ## Free-Tier Stack
 
@@ -12,6 +12,9 @@ Sharely is currently configured to deploy without paid Cloudflare add-ons:
 - KV namespace `ROOM_INDEX` for ephemeral room-code lookup.
 - Browser WebRTC direct P2P for file bytes.
 - Browser WebRTC direct P2P for room chat messages.
+- Browser WebRTC full-mesh connections for game-room chat, game actions, and recipient-targeted file transfers (up to eight players).
+- Ten turn-based games with deterministic rules and a room-creator-hosted game state.
+- Motion for restrained, reduced-motion-aware transitions; Lucide icons and the existing Tailwind/CSS system for UI.
 - Local smart drafts for transfer handoff notes.
 - Browser IndexedDB for local-only transfer history.
 
@@ -33,9 +36,19 @@ npm run dev
 
 Open `http://localhost:5173`, create a room in one tab, and join the displayed `/r/{roomCode}` link from another tab or browser.
 
+## Room Workspace Baseline
+
+Once a peer joins a sharing room, the conversation is the primary workspace. Either participant can exchange text, emoji stickers, and lightweight emoji reactions, and attach files directly from the composer. Files can be selected while the room is waiting for its peer and are sent when the secure channel opens; transfer progress appears alongside the conversation.
+
+The `/games` lobby supports public and private rooms for Ludo, Snakes & Ladders, Chess, Tic-Tac-Toe, Connect Four, Checkers, Dots and Boxes, Word Chain, Secret-word Guessing, and Category Word Round. Game rooms support up to eight participants where the selected game allows it, room-wide text/sticker chat, and file transfers to selected peers. Game moves are validated by the room creator and synchronized peer-to-peer.
+
+The interface supports light and dark themes, follows the operating-system preference on first visit, and remembers an explicit choice in local storage. Chat and game state are session-only. The Worker handles signalling and ephemeral room metadata, not message or file content.
+
+This is a friendly-room P2P baseline, not a competitive or anti-cheat platform: game state is hosted by a participant and can be manipulated by that participant. Full mesh uses up to 28 WebRTC links for eight players. STUN is configured, but TURN is not, so restrictive mobile or corporate networks may fail to connect. Voice/video calls, persistent group chat, GIF search, accounts, and offline delivery are not included yet.
+
 ## Scripts
 
-- `npm run dev` starts the local Cloudflare/Vite development server.
+- `npm run dev` starts the Vite UI preview. It does not emulate Worker API routes; use a Worker runtime for room creation, game-room discovery, and signalling.
 - `npm run build` type-checks and builds the app.
 - `npm test` runs unit tests.
 - `npm run test:e2e` runs the Playwright smoke tests.

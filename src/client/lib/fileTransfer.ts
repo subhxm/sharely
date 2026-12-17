@@ -1,9 +1,16 @@
 import { CHUNK_SIZE_BYTES } from "../../shared/constants";
-import type { ChatMessage, TransferControl } from "../../shared/protocol";
+import type { ChatMessage, ChatReactionUpdate, TransferControl } from "../../shared/protocol";
 import { decryptChunk, encryptChunk, sha256Hex } from "./crypto";
 
 export type TransferDirection = "sent" | "received";
-export type TransferState = "offered" | "transferring" | "paused" | "complete" | "failed" | "cancelled" | "rejected";
+export type TransferState =
+  | "offered"
+  | "transferring"
+  | "paused"
+  | "complete"
+  | "failed"
+  | "cancelled"
+  | "rejected";
 
 export interface TransferProgress {
   transferId: string;
@@ -35,7 +42,8 @@ export interface TransferRuntime {
   resume(transferId: string): void;
   cancel(transferId: string): void;
   sendFiles(files: File[]): Promise<void>;
-  sendChatMessage(body: string): ChatMessage;
+  sendChatMessage(body: string, kind?: ChatMessage["kind"], messageId?: string): ChatMessage;
+  setChatReaction(messageId: string, emoji: string, active: boolean): void;
   handleMessage(data: string | ArrayBuffer): Promise<void>;
 }
 
@@ -71,6 +79,7 @@ export function createTransferRuntime(
   onProgress: ProgressHandler,
   onDownload: DownloadHandler,
   onChatMessage: ChatHandler,
+  onChatReaction: (update: ChatReactionUpdate) => void,
   onComplete: CompleteHandler
 ): TransferRuntime {
   const incoming = new Map<string, IncomingFile>();
@@ -155,13 +164,24 @@ export function createTransferRuntime(
     const record = incoming.get(packet.transferId);
     if (!record) return;
 
-    const decrypted = await decryptChunk(aesKey, packet.payload, packet.transferId, packet.chunkIndex);
+    const decrypted = await decryptChunk(
+      aesKey,
+      packet.payload,
+      packet.transferId,
+      packet.chunkIndex
+    );
     record.chunks[packet.chunkIndex] = decrypted;
     record.receivedBytes += decrypted.byteLength;
-    emitIncoming(record, packet.chunkIndex + 1, record.receivedBytes >= record.meta.size ? "complete" : "transferring");
+    emitIncoming(
+      record,
+      packet.chunkIndex + 1,
+      record.receivedBytes >= record.meta.size ? "complete" : "transferring"
+    );
 
     if (record.receivedBytes >= record.meta.size) {
-      const blob = new Blob(record.chunks, { type: record.meta.mime || "application/octet-stream" });
+      const blob = new Blob(record.chunks, {
+        type: record.meta.mime || "application/octet-stream"
+      });
       const hash = await sha256Hex(blob);
       if (hash !== record.meta.hash) {
         emitIncoming(record, packet.chunkIndex + 1, "failed");
@@ -187,7 +207,17 @@ export function createTransferRuntime(
         id: message.id,
         body: message.body,
         sentAt: message.sentAt,
-        direction: "received"
+        direction: "received",
+        kind: message.kind ?? "text"
+      });
+      return;
+    }
+
+    if (message.type === "chat-reaction") {
+      onChatReaction({
+        messageId: message.messageId,
+        reaction: { emoji: message.emoji, peerId: message.peerId },
+        active: message.active
       });
       return;
     }
@@ -281,15 +311,29 @@ export function createTransferRuntime(
       }
       sendControl({ type: "file-cancel", transferId });
     },
-    sendChatMessage(body: string) {
+    sendChatMessage(
+      body: string,
+      kind: ChatMessage["kind"] = "text",
+      messageId = crypto.randomUUID()
+    ) {
       const message: ChatMessage = {
-        id: crypto.randomUUID(),
+        id: messageId,
         body,
         sentAt: Date.now(),
-        direction: "sent"
+        direction: "sent",
+        kind
       };
-      sendControl({ type: "chat-message", id: message.id, body: message.body, sentAt: message.sentAt });
+      sendControl({
+        type: "chat-message",
+        id: message.id,
+        body: message.body,
+        sentAt: message.sentAt,
+        kind
+      });
       return message;
+    },
+    setChatReaction(messageId: string, emoji: string, active: boolean) {
+      sendControl({ type: "chat-reaction", messageId, emoji, peerId: localPeerId, active });
     },
     sendFiles,
     handleMessage
@@ -349,7 +393,11 @@ export function createTransferRuntime(
   }
 }
 
-function encodeDataMessage(transferId: string, chunkIndex: number, encrypted: ArrayBuffer): ArrayBuffer {
+function encodeDataMessage(
+  transferId: string,
+  chunkIndex: number,
+  encrypted: ArrayBuffer
+): ArrayBuffer {
   const idBytes = new TextEncoder().encode(transferId);
   const payload = new Uint8Array(encrypted);
   const out = new Uint8Array(2 + idBytes.length + 4 + payload.byteLength);
@@ -361,7 +409,11 @@ function encodeDataMessage(transferId: string, chunkIndex: number, encrypted: Ar
   return out.buffer;
 }
 
-function decodeDataMessage(buffer: ArrayBuffer): { transferId: string; chunkIndex: number; payload: ArrayBuffer } {
+function decodeDataMessage(buffer: ArrayBuffer): {
+  transferId: string;
+  chunkIndex: number;
+  payload: ArrayBuffer;
+} {
   const view = new DataView(buffer);
   const idLength = view.getUint16(0);
   const transferId = new TextDecoder().decode(new Uint8Array(buffer, 2, idLength));
@@ -370,7 +422,8 @@ function decodeDataMessage(buffer: ArrayBuffer): { transferId: string; chunkInde
 }
 
 function progressChunk(record: OutgoingFile | IncomingFile): number {
-  if ("sentBytes" in record) return Math.min(record.chunks, Math.ceil(record.sentBytes / CHUNK_SIZE_BYTES));
+  if ("sentBytes" in record)
+    return Math.min(record.chunks, Math.ceil(record.sentBytes / CHUNK_SIZE_BYTES));
   return record.chunks.filter(Boolean).length;
 }
 

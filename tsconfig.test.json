@@ -12,5 +12,5 @@
     "noEmit": true,
     "types": ["vitest/globals", "node"]
   },
-  "include": ["tests", "src/shared", "src/client/lib"]
+  "include": ["tests", "src/shared", "src/client/lib", "src/client/games"]
 }

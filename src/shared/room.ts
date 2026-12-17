@@ -1,13 +1,22 @@
-import { ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH } from "./constants";
+import { GAME_ROOM_CODE_LENGTH, ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH } from "./constants";
 
-export function generateRoomCode(random = crypto.getRandomValues.bind(crypto)): string {
-  const bytes = new Uint8Array(ROOM_CODE_LENGTH);
+export function generateRoomCode(
+  random = crypto.getRandomValues.bind(crypto),
+  length = ROOM_CODE_LENGTH
+): string {
+  const bytes = new Uint8Array(length);
   random(bytes);
   return Array.from(bytes, (byte) => ROOM_CODE_ALPHABET[byte % ROOM_CODE_ALPHABET.length]).join("");
 }
 
 export function isRoomCode(value: string): boolean {
   return new RegExp(`^[${ROOM_CODE_ALPHABET}]{${ROOM_CODE_LENGTH}}$`).test(value.toUpperCase());
+}
+
+export function isGameRoomCode(value: string): boolean {
+  return new RegExp(`^[${ROOM_CODE_ALPHABET}]{${GAME_ROOM_CODE_LENGTH}}$`).test(
+    value.toUpperCase()
+  );
 }
 
 export function normalizeRoomCode(value: string): string {

@@ -1,4 +1,5 @@
 export const ROOM_CODE_LENGTH = 6;
+export const GAME_ROOM_CODE_LENGTH = 10;
 export const ROOM_TTL_SECONDS = 30 * 60;
 export const CHUNK_SIZE_BYTES = 64 * 1024;
 export const MAX_PARALLEL_CHUNKS = 8;

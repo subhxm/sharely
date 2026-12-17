@@ -3,35 +3,56 @@ import {
   Copy,
   Download,
   FilePlus2,
+  Gamepad2,
   Link as LinkIcon,
   MessageCircle,
+  Moon,
   Pause,
   Play,
   QrCode,
-  RotateCcw,
-  ShieldCheck,
   Send,
+  ShieldCheck,
+  Smile,
   Sparkles,
-  Upload,
+  Sun,
   X
 } from "lucide-react";
 import QRCode from "qrcode";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoom, deleteRoom, validateRoom } from "./lib/api";
 import { formatBytes, formatEta, formatSpeed } from "./lib/format";
-import { createTransferRuntime, type TransferProgress, type TransferRuntime } from "./lib/fileTransfer";
+import {
+  createTransferRuntime,
+  type TransferProgress,
+  type TransferRuntime
+} from "./lib/fileTransfer";
 import { addTransfer, listTransfers } from "./lib/history";
 import { connectSignaling, type SignalingSession } from "./lib/signaling";
 import { createPeerRuntime, handleSignal, type PeerRuntime } from "./lib/webrtc";
-import type { ChatMessage, LocalTransfer, SignalPeer, SignalServerMessage } from "../shared/protocol";
+import { CHAT_REACTIONS, CHAT_STICKERS } from "./chatOptions";
+import { GameRoom } from "./GameRoom";
+import { GamesHome } from "./GamesHome";
+import type {
+  ChatMessage,
+  LocalTransfer,
+  SignalPeer,
+  SignalServerMessage
+} from "../shared/protocol";
 import { isRoomCode, normalizeRoomCode } from "../shared/room";
 
 type AppMode = "home" | "room";
+type Theme = "light" | "dark";
 
 export function App() {
+  const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const routeRoom = useMemo(() => {
     const match = window.location.pathname.match(/^\/r\/([A-Za-z0-9]{6})/);
     return match ? normalizeRoomCode(match[1]) : "";
+  }, []);
+  const gameRoute = useMemo(() => {
+    if (window.location.pathname === "/games") return { page: "home" as const, roomCode: "" };
+    const match = window.location.pathname.match(/^\/g\/([^/]+)\/?$/);
+    return match ? { page: "room" as const, roomCode: normalizeRoomCode(match[1]) } : null;
   }, []);
   const [mode, setMode] = useState<AppMode>(routeRoom ? "room" : "home");
   const [roomCode, setRoomCode] = useState(routeRoom);
@@ -49,12 +70,26 @@ export function App() {
   const [chatDraft, setChatDraft] = useState("");
   const [channelReady, setChannelReady] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [localPeerId, setLocalPeerId] = useState("");
   const signalingRef = useRef<SignalingSession | null>(null);
   const peerRef = useRef<PeerRuntime | null>(null);
   const transferRef = useRef<TransferRuntime | null>(null);
   const remotePeerRef = useRef<SignalPeer | null>(null);
   const filesRef = useRef<File[]>([]);
   const routeStartedRef = useRef(false);
+
+  function toggleTheme() {
+    const nextTheme = theme === "dark" ? "light" : "dark";
+    window.localStorage.setItem("sharely-theme", nextTheme);
+    document.documentElement.dataset.mode = nextTheme;
+    document.documentElement.classList.toggle("dark", nextTheme === "dark");
+    setTheme(nextTheme);
+  }
+
+  useEffect(() => {
+    document.documentElement.dataset.mode = theme;
+    document.documentElement.classList.toggle("dark", theme === "dark");
+  }, [theme]);
 
   useEffect(() => {
     void listTransfers().then(setHistory);
@@ -97,6 +132,7 @@ export function App() {
       const room = await validateRoom(normalized);
       if (!room.exists) throw new Error("Room not found or expired.");
       setRoomCode(normalized);
+      setShareUrl(`${window.location.origin}/r/${normalized}`);
       setMode("room");
       await connect(normalized);
       window.history.replaceState({}, "", `/r/${normalized}`);
@@ -110,6 +146,7 @@ export function App() {
     const pendingSignals: SignalServerMessage[] = [];
     const signaling = await connectSignaling(code, handleSignalMessage, setStatus);
     signalingRef.current = signaling;
+    setLocalPeerId(signaling.peerId);
 
     async function handleSignalMessage(message: SignalServerMessage) {
       if (message.type === "joined") {
@@ -127,9 +164,15 @@ export function App() {
           pendingSignals.push(message);
           return;
         }
-        await handleSignal(message, runtime, signaling, remotePeerRef.current?.peerId ?? message.from);
+        await handleSignal(
+          message,
+          runtime,
+          signaling,
+          remotePeerRef.current?.peerId ?? message.from
+        );
       } else if (message.type === "peer-left") {
         setStatus("Peer disconnected");
+        setChannelReady(false);
       } else if (message.type === "error") {
         setError(message.message);
       }
@@ -157,36 +200,82 @@ export function App() {
             (message) => {
               setMessages((current) => [...current, message]);
             },
+            (update) => {
+              setMessages((current) =>
+                applyChatReaction(current, update.messageId, update.reaction, update.active)
+              );
+            },
             persistTransferRecord
           );
           transferRef.current = transfer;
           setChannelReady(true);
-          channel.onmessage = (event) => void transfer.handleMessage(event.data as string | ArrayBuffer);
-          if (filesRef.current.length > 0) void transfer.sendFiles(filesRef.current);
+          channel.onmessage = (event) =>
+            void transfer.handleMessage(event.data as string | ArrayBuffer);
+          channel.onclose = () => {
+            if (signalingRef.current !== signaling) return;
+            setChannelReady(false);
+            setStatus("Peer disconnected");
+          };
+          if (filesRef.current.length > 0) {
+            void transfer.sendFiles(filesRef.current).catch((err: unknown) => {
+              setError(err instanceof Error ? err.message : "Could not send the queued files.");
+            });
+          }
         },
         setStatus
       );
       peerRef.current = runtime;
       while (pendingSignals.length > 0) {
         const pending = pendingSignals.shift()!;
-        await handleSignal(pending, runtime, signaling, remotePeerRef.current?.peerId ?? peer.peerId);
+        await handleSignal(
+          pending,
+          runtime,
+          signaling,
+          remotePeerRef.current?.peerId ?? peer.peerId
+        );
       }
     }
   }
 
-  async function sendSelectedFiles(selected: FileList | null) {
+  async function sendSelectedFiles(selected: FileList | File[] | null) {
     const nextFiles = selected ? Array.from(selected) : [];
     filesRef.current = nextFiles;
     setFiles(nextFiles);
-    if (transferRef.current && nextFiles.length > 0) await transferRef.current.sendFiles(nextFiles);
+    if (channelReady && transferRef.current && nextFiles.length > 0) {
+      try {
+        await transferRef.current.sendFiles(nextFiles);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not send the selected files.");
+      }
+    }
   }
 
-  function sendChatMessage() {
-    const body = chatDraft.trim();
-    if (!body || !transferRef.current) return;
-    const message = transferRef.current.sendChatMessage(body);
-    setMessages((current) => [...current, message]);
-    setChatDraft("");
+  function sendChatMessage(body = chatDraft, kind: ChatMessage["kind"] = "text") {
+    const normalizedBody = body.trim();
+    if (!normalizedBody || !transferRef.current) return;
+    try {
+      const message = transferRef.current.sendChatMessage(normalizedBody, kind);
+      setMessages((current) => [...current, message]);
+      if (body === chatDraft) setChatDraft("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not send the message.");
+    }
+  }
+
+  function toggleChatReaction(messageId: string, emoji: string) {
+    const message = messages.find((item) => item.id === messageId);
+    const peerId = signalingRef.current?.peerId;
+    if (!message || !peerId || !transferRef.current) return;
+
+    const active = !message.reactions?.some(
+      (reaction) => reaction.emoji === emoji && reaction.peerId === peerId
+    );
+    try {
+      transferRef.current.setChatReaction(messageId, emoji, active);
+      setMessages((current) => applyChatReaction(current, messageId, { emoji, peerId }, active));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update the reaction.");
+    }
   }
 
   function generateSmartDraft() {
@@ -253,6 +342,7 @@ export function App() {
     setMessages([]);
     setChatDraft("");
     setChannelReady(false);
+    setLocalPeerId("");
     setFingerprint("");
     setStatus("Ready");
     setError("");
@@ -265,121 +355,235 @@ export function App() {
     window.setTimeout(() => setCopied(false), 1200);
   }
 
-  return (
-    <main className="min-h-screen bg-paper text-ink">
-      <section className="mx-auto flex min-h-screen w-full max-w-7xl flex-col gap-6 px-4 py-5 sm:px-6 lg:px-8">
-        <Header status={status} />
-        {mode === "home" && (
-          <div className="grid flex-1 gap-5 lg:grid-cols-[1.1fr_0.9fr]">
-            <section className="brutal-panel flex flex-col justify-between gap-8 bg-acid p-6 sm:p-8">
-              <div>
-                <p className="label">Private file transfer</p>
-                <h1 className="mt-4 max-w-3xl text-5xl font-black leading-none sm:text-7xl">
-                  Share anything. Privately.
-                </h1>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <button className="primary-action bg-coral" onClick={startSender}>
-                  <Upload aria-hidden /> Start sharing
-                </button>
-                <label className="primary-action cursor-pointer bg-sky">
-                  <FilePlus2 aria-hidden /> Pick files
-                  <input
-                    className="sr-only"
-                    type="file"
-                    multiple
-                    onChange={(event) => {
-                      void startSender().then(() => sendSelectedFiles(event.currentTarget.files));
-                    }}
-                  />
-                </label>
-              </div>
-            </section>
-            <section className="brutal-panel bg-white p-5 sm:p-6">
-              <p className="label">Join a room</p>
-              <div className="mt-5 flex flex-col gap-3">
-                <input
-                  className="room-input"
-                  value={joinCode}
-                  maxLength={6}
-                  onChange={(event) => setJoinCode(normalizeRoomCode(event.target.value))}
-                  placeholder="ABC123"
-                  aria-label="Room code"
-                />
-                <button className="secondary-action bg-violet text-white" onClick={() => void startReceiver()}>
-                  <LinkIcon aria-hidden /> Join room
-                </button>
-              </div>
-              <HistoryList history={history} />
-            </section>
-          </div>
-        )}
+  if (gameRoute) {
+    return (
+      <main className="app-shell">
+        <section className="app-frame">
+          <Header status={status} theme={theme} onToggleTheme={toggleTheme} />
+          {gameRoute.page === "home" ? (
+            <GamesHome onEnterRoom={(code) => window.location.assign(`/g/${code}`)} />
+          ) : (
+            <GameRoom
+              roomCode={gameRoute.roomCode}
+              onBack={() => window.location.assign("/games")}
+            />
+          )}
+        </section>
+      </main>
+    );
+  }
 
-        {mode !== "home" && (
-          <div className="grid flex-1 gap-5 lg:grid-cols-[0.9fr_1.1fr]">
-            <section className="brutal-panel bg-white p-5 sm:p-6">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="label">Private room</p>
-                  <div className="room-code mt-3">{roomCode}</div>
-                </div>
-                <button className="icon-button" onClick={reset} aria-label="Start over">
-                  <RotateCcw aria-hidden />
-                </button>
-              </div>
-              <div className="mt-5 grid gap-4 sm:grid-cols-[auto_1fr]">
-                {shareUrl && <div className="qr-box">{qr ? <img src={qr} alt="Room QR code" /> : <QrCode />}</div>}
-                <div className="flex flex-col gap-3">
-                  {shareUrl && (
-                    <button className="secondary-action bg-sky" onClick={copyShareLink}>
-                      {copied ? <Check aria-hidden /> : <Copy aria-hidden />} {copied ? "Copied" : "Copy link"}
-                    </button>
-                  )}
-                  <label className="secondary-action cursor-pointer bg-acid">
-                    <FilePlus2 aria-hidden /> Send File
+  return (
+    <main className="app-shell">
+      <section className="app-frame">
+        <Header status={status} theme={theme} onToggleTheme={toggleTheme} />
+        {mode === "home" && (
+          <div className="home-page">
+            <section className="home-hero">
+              <div className="hero-copy">
+                <p className="eyebrow">
+                  <span className="eyebrow-dot" />
+                  PRIVATE BY DESIGN
+                </p>
+                <h1>A private room for the things you share.</h1>
+                <p className="hero-description">
+                  Talk one-to-one and send files directly between browsers. No account, no upload,
+                  no feed to keep up with.
+                </p>
+                <div className="hero-actions">
+                  <button className="button button-primary" onClick={startSender}>
+                    <MessageCircle aria-hidden /> Create a room
+                  </button>
+                  <a className="button button-secondary" href="/games">
+                    <Gamepad2 aria-hidden /> Play together
+                  </a>
+                  <label className="button button-secondary">
+                    <FilePlus2 aria-hidden /> Start with a file
                     <input
                       className="sr-only"
                       type="file"
                       multiple
-                      disabled={!channelReady}
-                      onChange={(event) => void sendSelectedFiles(event.currentTarget.files)}
+                      onChange={(event) => {
+                        const selected = Array.from(event.currentTarget.files ?? []);
+                        event.currentTarget.value = "";
+                        void startSender().then(() => sendSelectedFiles(selected));
+                      }}
                     />
                   </label>
                 </div>
-              </div>
-              <div className="mt-5 rounded-none border-4 border-ink bg-paper p-4">
-                <div className="flex items-center gap-2 font-black">
-                  <ShieldCheck aria-hidden className="h-5 w-5" /> Secure channel
+                <div className="hero-assurances">
+                  <span>
+                    <ShieldCheck aria-hidden /> Direct peer connection
+                  </span>
+                  <span>
+                    <MessageCircle aria-hidden /> Messages are session-only
+                  </span>
                 </div>
-                <p className="mt-2 text-sm font-bold">{fingerprint || "Fingerprint appears after peer link."}</p>
+              </div>
+              <div className="peer-illustration" aria-label="A direct connection between two peers">
+                <div className="illustration-topline">
+                  <span>
+                    SHARELY <span className="illustration-separator">/</span> PRIVATE ROOM
+                  </span>
+                  <span className="illustration-status">
+                    <span /> READY
+                  </span>
+                </div>
+                <div className="peer-connection">
+                  <div className="peer-node">
+                    <span className="peer-avatar">Y</span>
+                    <span className="peer-caption">You</span>
+                  </div>
+                  <div className="connection-line">
+                    <span className="connection-label">DIRECT · ENCRYPTED</span>
+                    <span className="connection-line-inner">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                  </div>
+                  <div className="peer-node">
+                    <span className="peer-avatar peer-avatar-guest">
+                      <MessageCircle aria-hidden />
+                    </span>
+                    <span className="peer-caption">Your peer</span>
+                  </div>
+                </div>
+                <div className="illustration-note">
+                  <span className="illustration-file-icon">
+                    <FilePlus2 aria-hidden />
+                  </span>
+                  <span>
+                    <strong>Files stay between you</strong>
+                    <small>Shared directly, never stored here</small>
+                  </span>
+                  <ShieldCheck className="illustration-shield" aria-hidden />
+                </div>
               </div>
             </section>
+            <div className="home-secondary">
+              <section className="join-panel">
+                <div className="section-eyebrow">HAVE AN INVITE?</div>
+                <h2>Join a room</h2>
+                <p>Enter the 6-character code shared with you.</p>
+                <form
+                  className="join-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void startReceiver();
+                  }}
+                >
+                  <label className="sr-only" htmlFor="join-room-code">
+                    Room code
+                  </label>
+                  <input
+                    id="join-room-code"
+                    className="room-code-input"
+                    value={joinCode}
+                    maxLength={6}
+                    autoCapitalize="characters"
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(event) => setJoinCode(normalizeRoomCode(event.target.value))}
+                    placeholder="ABC123"
+                  />
+                  <button className="button button-primary join-button" type="submit">
+                    Join room <LinkIcon aria-hidden />
+                  </button>
+                </form>
+              </section>
+              <section className="recent-panel">
+                <div className="recent-heading">
+                  <div>
+                    <div className="section-eyebrow">ON THIS DEVICE</div>
+                    <h2>Recent transfers</h2>
+                  </div>
+                  <span className="local-only-badge">Stored locally</span>
+                </div>
+                <HistoryList history={history} />
+              </section>
+            </div>
+            <p className="home-footnote">
+              <ShieldCheck aria-hidden /> Room links expire automatically. Messages are not saved.
+            </p>
+          </div>
+        )}
 
-            <section className="brutal-panel bg-white p-5 sm:p-6">
+        {mode !== "home" && (
+          <div className="room-layout">
+            <aside className="room-sidebar">
+              <div className="room-sidebar-heading">
+                <div>
+                  <p className="section-eyebrow">PRIVATE ROOM</p>
+                  <h2>Room details</h2>
+                </div>
+                <button className="icon-button" onClick={reset} aria-label="Leave room">
+                  <X aria-hidden />
+                </button>
+              </div>
+              <div className="room-invite-card">
+                <div className="room-code-label">ROOM CODE</div>
+                <div className="room-code">{roomCode}</div>
+                {shareUrl && (
+                  <div className="invite-details">
+                    <div className="qr-box">
+                      {qr ? (
+                        <img src={qr} alt="QR code to join this room" />
+                      ) : (
+                        <QrCode aria-hidden />
+                      )}
+                    </div>
+                    <div className="invite-copy">
+                      <p>Share this link or scan the code to invite your peer.</p>
+                      <button
+                        className="button button-secondary copy-button"
+                        onClick={copyShareLink}
+                      >
+                        {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+                        {copied ? "Link copied" : "Copy invite link"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+              <div className="privacy-note">
+                <ShieldCheck aria-hidden />
+                <div>
+                  <strong>
+                    {channelReady ? "Peer connection is ready" : "Waiting for your peer"}
+                  </strong>
+                  <p>{fingerprint || "Messages and files travel directly between browsers."}</p>
+                </div>
+              </div>
               <TransferPanel
                 transfers={transfers}
                 files={files}
                 channelReady={channelReady}
-                onSelectFiles={sendSelectedFiles}
                 onPause={(transferId) => transferRef.current?.pause(transferId)}
                 onResume={(transferId) => transferRef.current?.resume(transferId)}
                 onCancel={(transferId) => transferRef.current?.cancel(transferId)}
               />
+              <HistoryList history={history} compact />
+            </aside>
+
+            <section className="conversation-panel">
               <ChatPanel
                 messages={messages}
                 draft={chatDraft}
                 channelReady={channelReady}
+                localPeerId={localPeerId}
                 onDraftChange={setChatDraft}
                 onSend={sendChatMessage}
                 onSmartDraft={generateSmartDraft}
+                onToggleReaction={toggleChatReaction}
+                onSelectFiles={sendSelectedFiles}
               />
-              <HistoryList history={history} compact />
             </section>
           </div>
         )}
 
         {error && (
-          <div className="border-4 border-ink bg-coral p-4 font-black" role="alert">
+          <div className="error-banner" role="alert">
             {error}
           </div>
         )}
@@ -399,7 +603,9 @@ function buildSmartDraft(files: File[], transfers: TransferProgress[]): string {
     return `Sharing ${files.length} file${files.length === 1 ? "" : "s"} (${formatBytes(totalBytes)}): ${names}${more}. Please confirm once the download finishes.`;
   }
 
-  const active = transfers.find((transfer) => transfer.state === "transferring" || transfer.state === "offered");
+  const active = transfers.find(
+    (transfer) => transfer.state === "transferring" || transfer.state === "offered"
+  );
   if (active) {
     return `I am ${active.direction === "sent" ? "sending" : "receiving"} ${active.fileName}. Current status: ${active.state}.`;
   }
@@ -407,23 +613,61 @@ function buildSmartDraft(files: File[], transfers: TransferProgress[]): string {
   return "I am connected in this private Sharely room. Send a note here while the file transfer is running.";
 }
 
-function Header({ status }: { status: string }) {
+function Header({
+  status,
+  theme,
+  onToggleTheme
+}: {
+  status: string;
+  theme: Theme;
+  onToggleTheme(): void;
+}) {
+  const statusText = status.toLowerCase();
+  const statusTone = statusText.includes("disconnected")
+    ? "status-offline"
+    : statusText.includes("ready") || statusText.includes("secure")
+      ? "status-ready"
+      : "status-pending";
+
   return (
-    <header className="flex flex-wrap items-center justify-between gap-3 border-b-4 border-ink pb-4">
-      <div className="text-3xl font-black tracking-normal">SHARELY</div>
-      <div className="flex items-center gap-2 border-4 border-ink bg-white px-3 py-2 font-black shadow-brutalSm">
-        <span className="h-3 w-3 bg-acid ring-2 ring-ink" aria-hidden />
-        <span role="status">{status}</span>
+    <header className="app-header">
+      <a className="brand" href="/" aria-label="Sharely home">
+        <span className="brand-mark" aria-hidden="true">
+          s
+        </span>
+        <span>sharely</span>
+      </a>
+      <div className="header-controls">
+        <div className="connection-status">
+          <span className={`status-indicator ${statusTone}`} aria-hidden="true" />
+          <span role="status">{status}</span>
+        </div>
+        <button
+          className="theme-toggle"
+          type="button"
+          onClick={onToggleTheme}
+          aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+          aria-pressed={theme === "dark"}
+        >
+          {theme === "dark" ? <Sun aria-hidden /> : <Moon aria-hidden />}
+          <span>{theme === "dark" ? "Light" : "Dark"}</span>
+        </button>
       </div>
     </header>
   );
+}
+
+function getInitialTheme(): Theme {
+  const savedTheme =
+    document.documentElement.dataset.mode ?? window.localStorage.getItem("sharely-theme");
+  if (savedTheme === "light" || savedTheme === "dark") return savedTheme;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
 function TransferPanel({
   transfers,
   files,
   channelReady,
-  onSelectFiles,
   onPause,
   onResume,
   onCancel
@@ -431,31 +675,29 @@ function TransferPanel({
   transfers: TransferProgress[];
   files: File[];
   channelReady: boolean;
-  onSelectFiles(files: FileList | null): void;
   onPause(transferId: string): void;
   onResume(transferId: string): void;
   onCancel(transferId: string): void;
 }) {
   return (
-    <div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="label">Transfers</p>
-        <label className="mini-action cursor-pointer bg-acid">
-          <FilePlus2 aria-hidden /> Send File
-          <input
-            className="sr-only"
-            type="file"
-            multiple
-            disabled={!channelReady}
-            onChange={(event) => onSelectFiles(event.currentTarget.files)}
-          />
-        </label>
+    <section className="transfer-panel">
+      <div className="section-heading">
+        <h2>Files in this room</h2>
+        {transfers.length > 0 && <span className="item-count">{transfers.length}</span>}
       </div>
-      <div className="mt-4 grid gap-3">
+      <div className="transfer-list">
         {transfers.length === 0 && (
-          <div className="border-4 border-ink bg-paper p-4">
-            <h2 className="text-2xl font-black">Ready for files</h2>
-            <p className="mt-1 font-bold">{channelReady ? `${files.length} queued` : "Waiting for secure channel"}</p>
+          <div className="empty-files">
+            <span className="empty-files-icon">
+              <FilePlus2 aria-hidden />
+            </span>
+            <p>
+              {files.length > 0
+                ? `${files.length} file${files.length === 1 ? "" : "s"} queued for the peer.`
+                : channelReady
+                  ? "Files shared in this workspace will appear here."
+                  : "Attach files in the conversation while your peer connects."}
+            </p>
           </div>
         )}
         {transfers.map((transfer) => (
@@ -468,7 +710,7 @@ function TransferPanel({
           />
         ))}
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -486,49 +728,57 @@ function TransferCard({
   const done = Math.max(transfer.sentBytes, transfer.receivedBytes);
   const percent = transfer.totalBytes > 0 ? Math.round((done / transfer.totalBytes) * 100) : 100;
   return (
-    <div className="border-4 border-ink bg-paper p-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="truncate text-2xl font-black">{transfer.fileName}</h2>
-          <p className="mt-1 font-bold">
-            {transfer.direction} - {formatBytes(done)} of {formatBytes(transfer.totalBytes)}
+    <article className="transfer-card">
+      <div className="transfer-card-heading">
+        <div className="transfer-file-icon">
+          <FilePlus2 aria-hidden />
+        </div>
+        <div className="transfer-file-meta">
+          <h3 title={transfer.fileName}>{transfer.fileName}</h3>
+          <p>
+            {formatBytes(done)} of {formatBytes(transfer.totalBytes)} · {transfer.direction}
           </p>
         </div>
-        <span className="border-4 border-ink bg-acid px-3 py-1 font-black uppercase">{transfer.state}</span>
+        <span className="transfer-state">{transfer.state}</span>
       </div>
       <div
-        className="mt-5 h-8 border-4 border-ink bg-white"
+        className="transfer-progress-track"
         role="progressbar"
         aria-label={`${transfer.fileName} progress`}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}
       >
-        <div className="h-full bg-violet" style={{ width: `${Math.min(100, percent)}%` }} />
+        <div className="transfer-progress-fill" style={{ width: `${Math.min(100, percent)}%` }} />
       </div>
-      <div className="mt-4 grid gap-3 sm:grid-cols-3">
+      <div className="transfer-metrics">
         <Metric label="Speed" value={formatSpeed(transfer.speed)} />
         <Metric label="ETA" value={formatEta(transfer.eta)} />
         <Metric label="Done" value={`${percent || 0}%`} />
       </div>
-      <div className="mt-4 flex flex-wrap gap-3">
-        {transfer.direction === "sent" && transfer.state !== "complete" && transfer.state !== "cancelled" && (
-          <>
-            <button className="mini-action" onClick={() => onPause(transfer.transferId)}>
-            <Pause aria-hidden /> Pause
-            </button>
-            <button className="mini-action" onClick={() => onResume(transfer.transferId)}>
-              <Play aria-hidden /> Resume
-            </button>
-          </>
-        )}
+      <div className="transfer-actions">
+        {transfer.direction === "sent" &&
+          transfer.state !== "complete" &&
+          transfer.state !== "cancelled" && (
+            <>
+              <button className="subtle-button" onClick={() => onPause(transfer.transferId)}>
+                <Pause aria-hidden /> Pause
+              </button>
+              <button className="subtle-button" onClick={() => onResume(transfer.transferId)}>
+                <Play aria-hidden /> Resume
+              </button>
+            </>
+          )}
         {transfer.state !== "complete" && transfer.state !== "cancelled" && (
-          <button className="mini-action bg-coral" onClick={() => onCancel(transfer.transferId)}>
+          <button
+            className="subtle-button danger-button"
+            onClick={() => onCancel(transfer.transferId)}
+          >
             <X aria-hidden /> Cancel
           </button>
         )}
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -536,99 +786,251 @@ function ChatPanel({
   messages,
   draft,
   channelReady,
+  localPeerId,
   onDraftChange,
   onSend,
-  onSmartDraft
+  onSmartDraft,
+  onToggleReaction,
+  onSelectFiles
 }: {
   messages: ChatMessage[];
   draft: string;
   channelReady: boolean;
+  localPeerId: string;
   onDraftChange(value: string): void;
-  onSend(): void;
+  onSend(body?: string, kind?: ChatMessage["kind"]): void;
   onSmartDraft(): void;
+  onToggleReaction(messageId: string, emoji: string): void;
+  onSelectFiles(files: File[] | null): void;
 }) {
+  const logRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const log = logRef.current;
+    if (log) log.scrollTop = log.scrollHeight;
+  }, [messages]);
+
   return (
-    <div className="mt-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="label flex items-center gap-2">
-          <MessageCircle className="h-4 w-4" aria-hidden /> P2P chat
-        </p>
-        <button className="mini-action bg-sky" onClick={onSmartDraft} type="button">
-          <Sparkles aria-hidden /> Smart draft
+    <div className="chat-panel">
+      <div className="chat-header">
+        <div>
+          <div className="chat-title-row">
+            <span className="chat-title-icon">
+              <MessageCircle aria-hidden />
+            </span>
+            <h2>Conversation</h2>
+            {channelReady && <span className="connected-badge">Connected</span>}
+          </div>
+          <p className="chat-subtitle" role="status">
+            {channelReady
+              ? "Your messages travel directly between browsers."
+              : "This room is ready when your peer joins."}
+          </p>
+        </div>
+        <button
+          className="smart-draft-button"
+          onClick={onSmartDraft}
+          type="button"
+          disabled={!channelReady}
+        >
+          <Sparkles aria-hidden /> Suggest a note
         </button>
       </div>
-      <div className="mt-3 flex h-64 flex-col border-4 border-ink bg-paper">
-        <div className="flex-1 space-y-2 overflow-y-auto p-3" role="log" aria-live="polite">
+      <div className="chat-surface">
+        <div
+          ref={logRef}
+          className="message-log"
+          role="log"
+          aria-label="Chat messages"
+          aria-live="polite"
+        >
           {messages.length === 0 && (
-            <p className="border-4 border-ink bg-white p-3 text-sm font-bold">
-              Chat starts once the secure channel is ready. Messages travel peer-to-peer and are not stored on the
-              server.
-            </p>
+            <div className="chat-empty-state">
+              <span className="empty-chat-icon">
+                <MessageCircle aria-hidden />
+              </span>
+              <h3>{channelReady ? "You’re connected." : "Your room is ready."}</h3>
+              <p>
+                {channelReady
+                  ? "Say hello, share a sticker, or send a file to get started."
+                  : "Messages and files will move directly between you and your peer."}
+              </p>
+            </div>
           )}
           {messages.map((message) => (
             <div
               key={message.id}
               className={
                 message.direction === "sent"
-                  ? "ml-auto max-w-[85%] border-4 border-ink bg-acid p-3 font-bold"
-                  : "mr-auto max-w-[85%] border-4 border-ink bg-white p-3 font-bold"
+                  ? "message-row message-row-sent"
+                  : "message-row message-row-received"
               }
             >
-              <p>{message.body}</p>
-              <p className="mt-1 text-xs uppercase">
-                {message.direction} - {new Date(message.sentAt).toLocaleTimeString()}
+              <p
+                className={
+                  message.kind === "sticker" ? "message-body sticker-body" : "message-body"
+                }
+              >
+                {message.body}
               </p>
+              <p className="message-time">
+                {message.direction === "sent" ? "You" : "Peer"} ·{" "}
+                {new Date(message.sentAt).toLocaleTimeString()}
+              </p>
+              <div className="reaction-list">
+                {CHAT_REACTIONS.map((reaction) => {
+                  const emoji = reaction.emoji;
+                  const reactions = message.reactions?.filter((item) => item.emoji === emoji) ?? [];
+                  const active = reactions.some((item) => item.peerId === localPeerId);
+                  return (
+                    <button
+                      key={emoji}
+                      type="button"
+                      className={`reaction-button ${active ? "reaction-active" : ""}`}
+                      aria-label={`React ${reaction.name} to a ${message.direction === "sent" ? "message you sent" : "peer message"}`}
+                      aria-pressed={active}
+                      onClick={() => onToggleReaction(message.id, emoji)}
+                      disabled={!channelReady}
+                    >
+                      {reaction.emoji} {reactions.length > 0 && reactions.length}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           ))}
         </div>
-        <div className="grid gap-2 border-t-4 border-ink bg-white p-3 sm:grid-cols-[1fr_auto]">
-          <input
-            className="min-h-12 border-4 border-ink bg-paper px-3 font-bold"
-            value={draft}
-            onChange={(event) => onDraftChange(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") onSend();
-            }}
-            placeholder={channelReady ? "Type a private message" : "Waiting for secure channel"}
-            aria-label="Chat message"
-            disabled={!channelReady}
-          />
-          <button className="secondary-action bg-violet text-white" onClick={onSend} disabled={!channelReady}>
-            <Send aria-hidden /> Send
-          </button>
+        <div className="composer">
+          <div className="composer-tools">
+            <label className="attach-button">
+              <FilePlus2 aria-hidden /> <span>Attach files</span>
+              <input
+                className="sr-only"
+                type="file"
+                multiple
+                onChange={(event) => {
+                  const selected = Array.from(event.currentTarget.files ?? []);
+                  event.currentTarget.value = "";
+                  onSelectFiles(selected);
+                }}
+              />
+            </label>
+            <span className="sticker-label">
+              <Smile aria-hidden /> Stickers
+            </span>
+            {CHAT_STICKERS.map(({ name, emoji: sticker }) => (
+              <button
+                key={name}
+                type="button"
+                className="sticker-button"
+                aria-label={`Send ${name} sticker`}
+                onClick={() => onSend(sticker, "sticker")}
+                disabled={!channelReady}
+              >
+                {sticker}
+              </button>
+            ))}
+          </div>
+          <div className="composer-row">
+            <label className="sr-only" htmlFor="chat-draft">
+              Message
+            </label>
+            <textarea
+              id="chat-draft"
+              className="message-input"
+              value={draft}
+              maxLength={2000}
+              onChange={(event) => onDraftChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  onSend();
+                }
+              }}
+              placeholder="Write a message…"
+              aria-label="Chat message"
+              disabled={!channelReady}
+            />
+            <button
+              className="send-button"
+              onClick={() => onSend()}
+              disabled={!channelReady || !draft.trim()}
+            >
+              <span>Send</span>
+              <Send aria-hidden />
+            </button>
+          </div>
+          <p className="composer-hint">
+            Enter to send <span>·</span> Shift + Enter for a new line
+          </p>
         </div>
       </div>
     </div>
   );
+}
+
+function applyChatReaction(
+  messages: ChatMessage[],
+  messageId: string,
+  reaction: { emoji: string; peerId: string },
+  active: boolean
+): ChatMessage[] {
+  return messages.map((message) => {
+    if (message.id !== messageId) return message;
+    const remaining = (message.reactions ?? []).filter(
+      (item) => item.emoji !== reaction.emoji || item.peerId !== reaction.peerId
+    );
+    return {
+      ...message,
+      reactions: active ? [...remaining, reaction] : remaining
+    };
+  });
 }
 
 function Metric({ label, value }: { label: string; value: string }) {
   return (
-    <div className="border-4 border-ink bg-white p-3">
-      <div className="text-xs font-black uppercase">{label}</div>
-      <div className="mt-1 text-xl font-black">{value}</div>
+    <div className="transfer-metric">
+      <div>{label}</div>
+      <strong>{value}</strong>
     </div>
   );
 }
 
-function HistoryList({ history, compact = false }: { history: LocalTransfer[]; compact?: boolean }) {
+function HistoryList({
+  history,
+  compact = false
+}: {
+  history: LocalTransfer[];
+  compact?: boolean;
+}) {
   return (
-    <div className={compact ? "mt-5" : "mt-8"}>
-      <p className="label">Local history</p>
-      <div className="mt-3 grid gap-2">
-        {history.length === 0 && <p className="font-bold">No transfers on this browser yet.</p>}
+    <section className={compact ? "history-list history-list-compact" : "history-list"}>
+      {compact && <h2>Recent transfers</h2>}
+      <div className="history-items">
+        {history.length === 0 && (
+          <p className="history-empty">
+            {compact ? "Completed transfers will appear here." : "No transfers on this device yet."}
+          </p>
+        )}
         {history.slice(0, compact ? 3 : 6).map((item) => (
-          <div key={item.id} className="flex items-center justify-between gap-3 border-4 border-ink bg-paper p-3">
-            <div className="min-w-0">
-              <div className="truncate font-black">{item.fileName}</div>
-              <div className="text-sm font-bold">
-                {item.direction} - {formatBytes(item.fileSize)}
+          <div key={item.id} className="history-item">
+            <span className="history-file-icon">
+              <Download aria-hidden />
+            </span>
+            <div className="history-item-copy">
+              <div className="history-filename" title={item.fileName}>
+                {item.fileName}
+              </div>
+              <div>
+                {item.direction} · {formatBytes(item.fileSize)}
               </div>
             </div>
-            <Download className="h-5 w-5 shrink-0" aria-hidden />
+            <span className="history-complete">
+              <Check aria-hidden />
+            </span>
           </div>
         ))}
       </div>
-    </div>
+    </section>
   );
 }

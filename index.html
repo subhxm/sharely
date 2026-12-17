@@ -5,9 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="Sharely is a private browser-to-browser file transfer app."
+      content="Sharely is a private peer-to-peer chat and file-sharing workspace."
     />
     <title>Sharely</title>
+    <script>
+      const savedTheme = localStorage.getItem("sharely-theme");
+      const mode =
+        savedTheme === "light" || savedTheme === "dark"
+          ? savedTheme
+          : matchMedia("(prefers-color-scheme: dark)").matches
+            ? "dark"
+            : "light";
+      document.documentElement.dataset.mode = mode;
+      document.documentElement.classList.toggle("dark", mode === "dark");
+    </script>
   </head>
   <body>
     <div id="root"></div>

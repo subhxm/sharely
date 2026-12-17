@@ -1,5 +1,12 @@
 import { z } from "zod";
-import { ROOM_CODE_LENGTH } from "./constants";
+import { GAME_ROOM_CODE_LENGTH, ROOM_CODE_LENGTH } from "./constants";
+import { GAME_IDS, MAX_GAME_ROOM_PLAYERS } from "./games";
+
+export const createGameRoomSchema = z.object({
+  gameId: z.enum(GAME_IDS),
+  visibility: z.enum(["public", "private"]),
+  maxPlayers: z.number().int().min(2).max(MAX_GAME_ROOM_PLAYERS)
+});
 
 export const roomCodeSchema = z
   .string()
@@ -7,12 +14,22 @@ export const roomCodeSchema = z
   .length(ROOM_CODE_LENGTH)
   .regex(/^[A-HJ-NP-Z2-9]+$/);
 
-export const peerRoleSchema = z.union([z.literal("peer"), z.literal("sender"), z.literal("receiver")]);
+export const gameRoomCodeSchema = z
+  .string()
+  .trim()
+  .length(GAME_ROOM_CODE_LENGTH)
+  .regex(/^[A-HJ-NP-Z2-9]+$/);
+
+export const peerRoleSchema = z.union([
+  z.literal("peer"),
+  z.literal("sender"),
+  z.literal("receiver")
+]);
 
 export const signalClientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("join"),
-    roomCode: roomCodeSchema,
+    roomCode: z.union([roomCodeSchema, gameRoomCodeSchema]),
     peerId: z.string().min(8).max(64),
     publicKey: z.string().min(16),
     role: peerRoleSchema.optional()
