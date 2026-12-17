@@ -167,6 +167,7 @@ app.get("/api/games/rooms/:code", async (c) => {
   return c.json({
     exists: true,
     roomCode,
+    roomType: "game",
     gameId: record.gameId,
     visibility: record.visibility,
     maxPlayers: record.maxPlayers,
