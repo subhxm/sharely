@@ -3987,6 +3987,290 @@ button:active:not(:disabled) {
   }
 }
 
+/* 3D game-piece and board treatment */
+.physical-dice {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  gap: 4px;
+  border: 2px solid var(--outline);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow:
+    6px 6px 0 var(--outline),
+    inset -7px -7px 0 var(--surface-soft);
+  padding: 8px;
+  transform-style: preserve-3d;
+}
+
+.physical-dice span {
+  display: grid;
+  place-items: center;
+}
+
+.physical-dice .dice-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: inset 0 -2px 0 var(--border-strong);
+}
+
+.physical-dice-rolling {
+  filter: saturate(1.15);
+}
+
+.snakes-board {
+  position: relative;
+  aspect-ratio: 1;
+  gap: 2px;
+  overflow: visible;
+}
+
+.snakes-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  filter: drop-shadow(1px 2px 0 rgb(29 33 28 / 28%));
+}
+
+.snakes-overlay path {
+  fill: none;
+  stroke: var(--game-coral);
+  stroke-width: 2.8;
+  stroke-linecap: round;
+}
+
+.snakes-overlay g line {
+  stroke: var(--game-gold);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+}
+
+.snakes-cell {
+  position: relative;
+  z-index: 2;
+  min-height: 0;
+}
+
+.snakes-cell > div {
+  position: relative;
+  z-index: 6;
+}
+
+.ludo-board {
+  width: min(100%, 620px);
+  max-height: 100%;
+  align-items: center;
+}
+
+.ludo-physical-board {
+  display: grid;
+  width: min(56vh, 520px);
+  max-width: 100%;
+  aspect-ratio: 1;
+  grid-template-columns: repeat(15, 1fr);
+  grid-template-rows: repeat(15, 1fr);
+  overflow: hidden;
+  border: 3px solid var(--outline);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow:
+    8px 10px 0 var(--outline),
+    inset 0 0 0 1px var(--border);
+  transform: perspective(900px) rotateX(2deg);
+}
+
+.ludo-square {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  place-items: center;
+  border: 0.5px solid var(--border);
+  background: var(--surface);
+}
+
+.ludo-track {
+  background: var(--surface-soft);
+}
+
+.ludo-home {
+  border: 1px solid var(--outline);
+}
+
+.ludo-home-blue {
+  background: var(--game-blue);
+}
+.ludo-home-coral {
+  background: var(--game-coral);
+}
+.ludo-home-gold {
+  background: var(--game-gold);
+}
+.ludo-home-mint {
+  background: var(--game-mint);
+}
+
+.ludo-lane-blue,
+.ludo-lane-0 {
+  background: var(--game-blue-soft);
+}
+.ludo-lane-coral,
+.ludo-lane-1 {
+  background: var(--game-coral-soft);
+}
+.ludo-lane-gold,
+.ludo-lane-2 {
+  background: var(--game-gold-soft);
+}
+.ludo-lane-mint,
+.ludo-lane-3 {
+  background: var(--game-mint-soft);
+}
+
+.ludo-center {
+  border: 1px solid var(--outline);
+  background: conic-gradient(
+    var(--game-coral) 0 25%,
+    var(--game-gold) 25% 50%,
+    var(--game-mint) 50% 75%,
+    var(--game-blue) 75% 100%
+  );
+}
+
+.ludo-piece {
+  width: 74%;
+  height: 74%;
+  min-width: 12px;
+  min-height: 12px;
+  border: 1.5px solid var(--outline);
+  border-radius: 50%;
+  box-shadow:
+    0 4px 0 var(--outline),
+    inset 0 3px 0 rgb(255 255 255 / 38%);
+  transform: translateY(-2px);
+  transition:
+    transform 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.ludo-piece:not(:disabled):hover {
+  transform: translateY(-5px) scale(1.08);
+  box-shadow:
+    0 7px 0 var(--outline),
+    inset 0 3px 0 rgb(255 255 255 / 38%);
+}
+
+.ludo-piece-0 {
+  background: var(--game-blue);
+}
+.ludo-piece-1 {
+  background: var(--game-coral);
+}
+.ludo-piece-2 {
+  background: var(--game-gold);
+}
+.ludo-piece-3 {
+  background: var(--game-mint);
+}
+
+.ludo-square > .ludo-piece + .ludo-piece {
+  position: absolute;
+  transform: translate(35%, 35%);
+}
+
+.ttt-board {
+  perspective: 900px;
+}
+
+.ttt-cell {
+  background: linear-gradient(145deg, var(--surface), var(--surface-soft));
+  box-shadow:
+    6px 7px 0 var(--outline),
+    inset 0 1px 0 rgb(255 255 255 / 22%);
+  transform: translateZ(8px);
+}
+
+.ttt-cell:hover:not(:disabled) {
+  transform: translateY(-3px) translateZ(12px);
+}
+
+.connect-board-wrap {
+  perspective: 900px;
+}
+
+.connect-board {
+  border-radius: 14px;
+  border: 3px solid var(--outline);
+  background: var(--game-blue);
+  box-shadow:
+    8px 10px 0 var(--outline),
+    inset 0 8px 0 rgb(255 255 255 / 12%);
+  transform: perspective(900px) rotateX(4deg);
+}
+
+.connect-cell {
+  border: 2px solid var(--outline);
+  box-shadow:
+    inset 3px 3px 5px rgb(29 33 28 / 18%),
+    0 3px 0 rgb(29 33 28 / 26%);
+}
+
+.connect-cell-one,
+.connect-cell-two {
+  box-shadow:
+    inset -4px -5px 0 rgb(29 33 28 / 16%),
+    inset 3px 3px 0 rgb(255 255 255 / 28%),
+    0 3px 0 var(--outline);
+}
+
+.chess-board,
+.checkers-board {
+  perspective: 900px;
+  transform: perspective(900px) rotateX(3deg);
+  transform-origin: center bottom;
+  box-shadow:
+    8px 10px 0 var(--outline),
+    inset 0 8px 10px rgb(255 255 255 / 8%);
+}
+
+.chess-piece {
+  font-family: Georgia, serif;
+  text-shadow:
+    1px 3px 0 var(--outline),
+    3px 5px 8px rgb(29 33 28 / 30%);
+  transform: translateY(-2px);
+}
+
+.chess-square:hover:not(:disabled),
+.checkers-square:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.checkers-piece {
+  box-shadow:
+    0 5px 0 var(--outline),
+    inset 0 4px 0 rgb(255 255 255 / 24%),
+    0 8px 12px rgb(29 33 28 / 20%);
+}
+
+@media (max-width: 680px) {
+  .ludo-physical-board {
+    width: min(48vh, calc(100vw - 32px));
+  }
+
+  .physical-dice {
+    width: 46px;
+    height: 46px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
