@@ -2,12 +2,16 @@ import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import {
   ArrowLeft,
   Check,
+  Moon,
+  PanelLeft,
+  PanelRight,
   Copy,
   FileUp,
   Gamepad2,
   MessageCircle,
   Send,
   ShieldCheck,
+  Sun,
   Users
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -81,7 +85,17 @@ function createRoomDataMessage(message: RoomMessage): string {
   return JSON.stringify({ type: "sharely-game", payload: message });
 }
 
-export function GameRoom({ roomCode, onBack }: { roomCode: string; onBack(): void }) {
+export function GameRoom({
+  roomCode,
+  onBack,
+  theme = "light",
+  onToggleTheme
+}: {
+  roomCode: string;
+  onBack(): void;
+  theme?: "light" | "dark";
+  onToggleTheme?: () => void;
+}) {
   const normalizedCode = normalizeRoomCode(roomCode);
   const [gameId, setGameId] = useState<GameId | null>(null);
   const [maxPlayers, setMaxPlayers] = useState(2);
@@ -93,6 +107,10 @@ export function GameRoom({ roomCode, onBack }: { roomCode: string; onBack(): voi
   const [status, setStatus] = useState("Loading room");
   const [error, setError] = useState("");
   const [hostDisconnected, setHostDisconnected] = useState(false);
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(true);
+  const [leftWidth, setLeftWidth] = useState(280);
+  const [rightWidth, setRightWidth] = useState(340);
   const [copied, setCopied] = useState(false);
   const [gameState, setGameState] = useState<RoomGameState | null>(null);
   const [roundId, setRoundId] = useState("");
@@ -574,6 +592,26 @@ export function GameRoom({ roomCode, onBack }: { roomCode: string; onBack(): voi
     if (chatLogRef.current) chatLogRef.current.scrollTop = chatLogRef.current.scrollHeight;
   }, [messages]);
 
+  function beginResize(side: "left" | "right", event: React.PointerEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startLeft = leftWidth;
+    const startRight = rightWidth;
+    const move = (pointerEvent: PointerEvent) => {
+      if (side === "left") {
+        setLeftWidth(Math.min(360, Math.max(220, startLeft + pointerEvent.clientX - startX)));
+      } else {
+        setRightWidth(Math.min(420, Math.max(280, startRight - (pointerEvent.clientX - startX))));
+      }
+    };
+    const stop = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+  }
+
   return (
     <MotionConfig reducedMotion="user">
       <motion.main
@@ -588,108 +626,156 @@ export function GameRoom({ roomCode, onBack }: { roomCode: string; onBack(): voi
           <span className="game-room-status" role="status">
             {status}
           </span>
-        </div>
-        <div className="game-room-layout">
-          <aside className="game-room-sidebar">
-            <div className="game-room-title">
-              <span className="game-room-icon">
-                <Gamepad2 aria-hidden />
-              </span>
-              <div>
-                <p className="section-eyebrow">GAME ROOM</p>
-                <h1>{gameName}</h1>
-              </div>
-            </div>
-            <div className="game-room-code">
-              <span>INVITE CODE</span>
-              <strong>{normalizedCode}</strong>
+          <div className="game-room-tools">
+            <button
+              type="button"
+              className="workspace-toggle"
+              onClick={() => setLeftOpen((open) => !open)}
+              aria-pressed={leftOpen}
+            >
+              <PanelLeft aria-hidden />
+              <span>Peers</span>
+            </button>
+            <button
+              type="button"
+              className="workspace-toggle"
+              onClick={() => setRightOpen((open) => !open)}
+              aria-pressed={rightOpen}
+            >
+              <PanelRight aria-hidden />
+              <span>Chat</span>
+            </button>
+            {onToggleTheme && (
               <button
                 type="button"
-                className="button button-secondary"
-                onClick={() => void copyInvite()}
+                className="workspace-toggle"
+                onClick={onToggleTheme}
+                aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
               >
-                {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-                {copied ? "Copied" : "Copy invite"}
+                {theme === "dark" ? <Sun aria-hidden /> : <Moon aria-hidden />}
               </button>
-            </div>
-            <div className="game-room-privacy">
-              <ShieldCheck aria-hidden />
-              <span>
-                Direct peer links when networks allow; no TURN relay is configured. The creator
-                hosts game state.
-              </span>
-            </div>
-            <section className="game-player-list">
-              <div className="section-heading">
-                <h2>
-                  <Users aria-hidden /> Players
-                </h2>
-                <span>
-                  {currentPlayers}/{maxPlayers}
+            )}
+          </div>
+        </div>
+        <div
+          className={`game-room-layout ${leftOpen ? "" : "game-room-left-collapsed"} ${rightOpen ? "" : "game-room-right-collapsed"}`}
+          style={
+            {
+              "--game-left-width": `${leftWidth}px`,
+              "--game-right-width": `${rightWidth}px`
+            } as React.CSSProperties
+          }
+        >
+          {leftOpen && (
+            <aside className="game-room-sidebar">
+              <div className="game-room-title">
+                <span className="game-room-icon">
+                  <Gamepad2 aria-hidden />
                 </span>
+                <div>
+                  <p className="section-eyebrow">GAME ROOM</p>
+                  <h1>{gameName}</h1>
+                </div>
               </div>
-              <div className="game-player-items">
-                {players.map((player, index) => (
-                  <div className="game-player" key={player.peerId}>
-                    <span className={`player-token player-token-${index % 4}`} />
-                    <span>{player.peerId === localPeerId ? "You" : `Player ${index + 1}`}</span>
-                    <span className="player-presence">
-                      {player.peerId === localPeerId || connectedIds.includes(player.peerId)
-                        ? "Connected"
-                        : "Linking"}
-                    </span>
-                  </div>
-                ))}
-                {Array.from({ length: Math.max(0, maxPlayers - currentPlayers) }, (_, index) => (
-                  <div className="game-player game-player-empty" key={`empty-${index}`}>
-                    Waiting for player
-                  </div>
-                ))}
-              </div>
-            </section>
-            {!gameState && isHost && (
-              <div className="game-start-panel">
-                {gameId === "secret-word" && (
-                  <label>
-                    Secret word
-                    <input
-                      value={secretWord}
-                      onChange={(event) => setSecretWord(event.target.value)}
-                      maxLength={24}
-                      placeholder="Choose a word"
-                      autoComplete="off"
-                    />
-                  </label>
-                )}
-                {gameId === "category-round" && (
-                  <label>
-                    Category
-                    <input
-                      value={category}
-                      onChange={(event) => setCategory(event.target.value)}
-                      maxLength={48}
-                    />
-                  </label>
-                )}
+              <div className="game-room-code">
+                <span>INVITE CODE</span>
+                <strong>{normalizedCode}</strong>
                 <button
                   type="button"
-                  className="button button-primary game-create-button"
-                  onClick={startGame}
-                  disabled={
-                    currentPlayers < (gameDefinition?.minPlayers ?? 2) ||
-                    (gameId === "secret-word" && !secretWord.trim())
-                  }
+                  className="button button-secondary"
+                  onClick={() => void copyInvite()}
                 >
-                  Start {gameName}
+                  {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+                  {copied ? "Copied" : "Copy invite"}
                 </button>
               </div>
-            )}
-            {!gameState && !isHost && (
-              <p className="game-start-hint">
-                The room host will start the game when everyone is ready.
-              </p>
-            )}
-          </aside>
+              <div className="game-room-privacy">
+                <ShieldCheck aria-hidden />
+                <span>
+                  Direct peer links when networks allow; no TURN relay is configured. The creator
+                  hosts game state.
+                </span>
+              </div>
+              <section className="game-player-list">
+                <div className="section-heading">
+                  <h2>
+                    <Users aria-hidden /> Players
+                  </h2>
+                  <span>
+                    {currentPlayers}/{maxPlayers}
+                  </span>
+                </div>
+                <div className="game-player-items">
+                  {players.map((player, index) => (
+                    <div className="game-player" key={player.peerId}>
+                      <span className={`player-token player-token-${index % 4}`} />
+                      <span>{player.peerId === localPeerId ? "You" : `Player ${index + 1}`}</span>
+                      <span className="player-presence">
+                        {player.peerId === localPeerId || connectedIds.includes(player.peerId)
+                          ? "Connected"
+                          : "Linking"}
+                      </span>
+                    </div>
+                  ))}
+                  {Array.from({ length: Math.max(0, maxPlayers - currentPlayers) }, (_, index) => (
+                    <div className="game-player game-player-empty" key={`empty-${index}`}>
+                      Waiting for player
+                    </div>
+                  ))}
+                </div>
+              </section>
+              {!gameState && isHost && (
+                <div className="game-start-panel">
+                  {gameId === "secret-word" && (
+                    <label>
+                      Secret word
+                      <input
+                        value={secretWord}
+                        onChange={(event) => setSecretWord(event.target.value)}
+                        maxLength={24}
+                        placeholder="Choose a word"
+                        autoComplete="off"
+                      />
+                    </label>
+                  )}
+                  {gameId === "category-round" && (
+                    <label>
+                      Category
+                      <input
+                        value={category}
+                        onChange={(event) => setCategory(event.target.value)}
+                        maxLength={48}
+                      />
+                    </label>
+                  )}
+                  <button
+                    type="button"
+                    className="button button-primary game-create-button"
+                    onClick={startGame}
+                    disabled={
+                      currentPlayers < (gameDefinition?.minPlayers ?? 2) ||
+                      (gameId === "secret-word" && !secretWord.trim())
+                    }
+                  >
+                    Start {gameName}
+                  </button>
+                </div>
+              )}
+              {!gameState && !isHost && (
+                <p className="game-start-hint">
+                  The room host will start the game when everyone is ready.
+                </p>
+              )}
+            </aside>
+          )}
+          {leftOpen && (
+            <button
+              type="button"
+              className="workspace-resizer workspace-resizer-left"
+              aria-label="Resize peer panel"
+              onPointerDown={(event) => beginResize("left", event)}
+            />
+          )}
 
           <section className="game-room-main">
             <div className="game-play-area">
@@ -722,154 +808,166 @@ export function GameRoom({ roomCode, onBack }: { roomCode: string; onBack(): voi
                 </div>
               )}
             </div>
-            <div className="game-room-lower">
-              <section className="game-room-chat">
-                <div className="section-heading">
-                  <h2>
-                    <MessageCircle aria-hidden /> Room chat
-                  </h2>
-                  <span>{connectedIds.length + (localPeerId ? 1 : 0)} here</span>
-                </div>
-                <div
-                  className="game-chat-log"
-                  role="log"
-                  aria-label="Room chat"
-                  aria-live="polite"
-                  ref={chatLogRef}
-                >
-                  {messages.length === 0 && (
-                    <p className="game-chat-empty">Say hello while players join.</p>
-                  )}
-                  {messages.map((message) => (
-                    <div
-                      className={`game-chat-message ${message.peerId === localPeerId ? "game-chat-message-own" : ""}`}
-                      key={message.id}
-                    >
-                      <span className="game-chat-author">
-                        {message.peerId === localPeerId ? "You" : "Player"}
-                      </span>
-                      <p className={message.kind === "sticker" ? "game-chat-sticker" : ""}>
-                        {message.body}
-                      </p>
-                      <div className="game-chat-reactions">
-                        {["👍", "❤️", "😂"].map((emoji) => {
-                          const reactions =
-                            message.reactions?.filter((item) => item.emoji === emoji) ?? [];
-                          const active = reactions.some((item) => item.peerId === localPeerId);
-                          return (
-                            <button
-                              type="button"
-                              key={emoji}
-                              aria-pressed={active}
-                              onClick={() => toggleReaction(message, emoji)}
-                              disabled={!connectedIds.length}
-                            >
-                              {emoji}
-                              {reactions.length > 0 ? ` ${reactions.length}` : ""}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <div className="game-chat-composer">
-                  <div className="game-chat-stickers">
-                    {CHAT_STICKERS.slice(0, 4).map(({ name, emoji }) => (
-                      <button
-                        type="button"
-                        key={name}
-                        onClick={() => sendMessage(emoji, "sticker")}
-                        aria-label={`Send ${name} sticker`}
-                        disabled={!connectedIds.length}
+          </section>
+          {rightOpen && (
+            <button
+              type="button"
+              className="workspace-resizer workspace-resizer-right"
+              aria-label="Resize chat panel"
+              onPointerDown={(event) => beginResize("right", event)}
+            />
+          )}
+          {rightOpen && (
+            <aside className="game-room-right">
+              <div className="game-room-lower">
+                <section className="game-room-chat">
+                  <div className="section-heading">
+                    <h2>
+                      <MessageCircle aria-hidden /> Room chat
+                    </h2>
+                    <span>{connectedIds.length + (localPeerId ? 1 : 0)} here</span>
+                  </div>
+                  <div
+                    className="game-chat-log"
+                    role="log"
+                    aria-label="Room chat"
+                    aria-live="polite"
+                    ref={chatLogRef}
+                  >
+                    {messages.length === 0 && (
+                      <p className="game-chat-empty">Say hello while players join.</p>
+                    )}
+                    {messages.map((message) => (
+                      <div
+                        className={`game-chat-message ${message.peerId === localPeerId ? "game-chat-message-own" : ""}`}
+                        key={message.id}
                       >
-                        {emoji}
-                      </button>
+                        <span className="game-chat-author">
+                          {message.peerId === localPeerId ? "You" : "Player"}
+                        </span>
+                        <p className={message.kind === "sticker" ? "game-chat-sticker" : ""}>
+                          {message.body}
+                        </p>
+                        <div className="game-chat-reactions">
+                          {["👍", "❤️", "😂"].map((emoji) => {
+                            const reactions =
+                              message.reactions?.filter((item) => item.emoji === emoji) ?? [];
+                            const active = reactions.some((item) => item.peerId === localPeerId);
+                            return (
+                              <button
+                                type="button"
+                                key={emoji}
+                                aria-pressed={active}
+                                onClick={() => toggleReaction(message, emoji)}
+                                disabled={!connectedIds.length}
+                              >
+                                {emoji}
+                                {reactions.length > 0 ? ` ${reactions.length}` : ""}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     ))}
                   </div>
-                  <form
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      sendMessage();
-                    }}
-                  >
-                    <label className="sr-only" htmlFor="game-chat-draft">
-                      Message the room
-                    </label>
+                  <div className="game-chat-composer">
+                    <div className="game-chat-stickers">
+                      {CHAT_STICKERS.slice(0, 4).map(({ name, emoji }) => (
+                        <button
+                          type="button"
+                          key={name}
+                          onClick={() => sendMessage(emoji, "sticker")}
+                          aria-label={`Send ${name} sticker`}
+                          disabled={!connectedIds.length}
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+                    </div>
+                    <form
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        sendMessage();
+                      }}
+                    >
+                      <label className="sr-only" htmlFor="game-chat-draft">
+                        Message the room
+                      </label>
+                      <input
+                        id="game-chat-draft"
+                        value={draft}
+                        onChange={(event) => setDraft(event.target.value)}
+                        maxLength={2000}
+                        placeholder="Message everyone…"
+                        disabled={!connectedIds.length}
+                      />
+                      <button
+                        className="button button-primary"
+                        type="submit"
+                        disabled={!draft.trim() || !connectedIds.length}
+                      >
+                        <Send aria-hidden />
+                        <span>Send</span>
+                      </button>
+                    </form>
+                  </div>
+                </section>
+                <section className="game-room-files">
+                  <div className="section-heading">
+                    <h2>
+                      <FileUp aria-hidden /> Share files
+                    </h2>
+                    <span>Peer-to-peer</span>
+                  </div>
+                  <div className="file-recipients">
+                    {connectedIds.map((peerId, index) => (
+                      <label key={peerId}>
+                        <input
+                          type="checkbox"
+                          checked={selectedRecipients.includes(peerId)}
+                          onChange={(event) =>
+                            setSelectedRecipients((current) =>
+                              event.target.checked
+                                ? [...new Set([...current, peerId])]
+                                : current.filter((id) => id !== peerId)
+                            )
+                          }
+                        />
+                        Player {index + 1}
+                      </label>
+                    ))}
+                  </div>
+                  <label className="button button-secondary game-file-pick">
+                    <FileUp aria-hidden /> Choose files
                     <input
-                      id="game-chat-draft"
-                      value={draft}
-                      onChange={(event) => setDraft(event.target.value)}
-                      maxLength={2000}
-                      placeholder="Message everyone…"
+                      className="sr-only"
+                      type="file"
+                      multiple
+                      onChange={(event) => {
+                        void sendFiles(event.currentTarget.files);
+                        event.currentTarget.value = "";
+                      }}
                       disabled={!connectedIds.length}
                     />
-                    <button
-                      className="button button-primary"
-                      type="submit"
-                      disabled={!draft.trim() || !connectedIds.length}
-                    >
-                      <Send aria-hidden />
-                      <span>Send</span>
-                    </button>
-                  </form>
-                </div>
-              </section>
-              <section className="game-room-files">
-                <div className="section-heading">
-                  <h2>
-                    <FileUp aria-hidden /> Share files
-                  </h2>
-                  <span>Peer-to-peer</span>
-                </div>
-                <div className="file-recipients">
-                  {connectedIds.map((peerId, index) => (
-                    <label key={peerId}>
-                      <input
-                        type="checkbox"
-                        checked={selectedRecipients.includes(peerId)}
-                        onChange={(event) =>
-                          setSelectedRecipients((current) =>
-                            event.target.checked
-                              ? [...new Set([...current, peerId])]
-                              : current.filter((id) => id !== peerId)
-                          )
-                        }
-                      />
-                      Player {index + 1}
-                    </label>
-                  ))}
-                </div>
-                <label className="button button-secondary game-file-pick">
-                  <FileUp aria-hidden /> Choose files
-                  <input
-                    className="sr-only"
-                    type="file"
-                    multiple
-                    onChange={(event) => {
-                      void sendFiles(event.currentTarget.files);
-                      event.currentTarget.value = "";
-                    }}
-                    disabled={!connectedIds.length}
-                  />
-                </label>
-                {files.length > 0 && (
-                  <p className="game-file-queued">
-                    {files.length} files selected ·{" "}
-                    {formatBytes(files.reduce((sum, file) => sum + file.size, 0))}
-                  </p>
-                )}
-                <div className="game-transfer-list">
-                  {transfers.slice(0, 3).map((transfer) => (
-                    <div key={transfer.transferId}>
-                      <span>{transfer.fileName}</span>
-                      <small>{transfer.state}</small>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            </div>
-          </section>
+                  </label>
+                  {files.length > 0 && (
+                    <p className="game-file-queued">
+                      {files.length} files selected ·{" "}
+                      {formatBytes(files.reduce((sum, file) => sum + file.size, 0))}
+                    </p>
+                  )}
+                  <div className="game-transfer-list">
+                    {transfers.slice(0, 3).map((transfer) => (
+                      <div key={transfer.transferId}>
+                        <span>{transfer.fileName}</span>
+                        <small>{transfer.state}</small>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </div>
+            </aside>
+          )}
         </div>
         <AnimatePresence>
           {error && (

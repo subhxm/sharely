@@ -18,6 +18,8 @@ import {
   X
 } from "lucide-react";
 import QRCode from "qrcode";
+import { AnimatePresence, motion } from "motion/react";
+import { PanelRight } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoom, deleteRoom, validateRoom } from "./lib/api";
 import { formatBytes, formatEta, formatSpeed } from "./lib/format";
@@ -70,6 +72,7 @@ export function App() {
   const [chatDraft, setChatDraft] = useState("");
   const [channelReady, setChannelReady] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [transfersOpen, setTransfersOpen] = useState(true);
   const [localPeerId, setLocalPeerId] = useState("");
   const signalingRef = useRef<SignalingSession | null>(null);
   const peerRef = useRef<PeerRuntime | null>(null);
@@ -366,6 +369,8 @@ export function App() {
             <GameRoom
               roomCode={gameRoute.roomCode}
               onBack={() => window.location.assign("/games")}
+              theme={theme}
+              onToggleTheme={toggleTheme}
             />
           )}
         </section>
@@ -376,7 +381,14 @@ export function App() {
   return (
     <main className="app-shell">
       <section className="app-frame">
-        <Header status={status} theme={theme} onToggleTheme={toggleTheme} />
+        <Header
+          status={status}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          roomCode={mode === "room" ? roomCode : ""}
+          transfersOpen={transfersOpen}
+          onToggleTransfers={() => setTransfersOpen((open) => !open)}
+        />
         {mode === "home" && (
           <div className="home-page">
             <section className="home-hero">
@@ -510,61 +522,71 @@ export function App() {
         )}
 
         {mode !== "home" && (
-          <div className="room-layout">
-            <aside className="room-sidebar">
-              <div className="room-sidebar-heading">
-                <div>
-                  <p className="section-eyebrow">PRIVATE ROOM</p>
-                  <h2>Room details</h2>
-                </div>
-                <button className="icon-button" onClick={reset} aria-label="Leave room">
-                  <X aria-hidden />
-                </button>
-              </div>
-              <div className="room-invite-card">
-                <div className="room-code-label">ROOM CODE</div>
-                <div className="room-code">{roomCode}</div>
-                {shareUrl && (
-                  <div className="invite-details">
-                    <div className="qr-box">
-                      {qr ? (
-                        <img src={qr} alt="QR code to join this room" />
-                      ) : (
-                        <QrCode aria-hidden />
-                      )}
+          <div className={`room-layout ${transfersOpen ? "room-layout-with-transfers" : ""}`}>
+            <AnimatePresence>
+              {transfersOpen && (
+                <motion.aside
+                  className="room-sidebar"
+                  initial={{ opacity: 0, x: 18 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: 18 }}
+                  transition={{ duration: 0.18 }}
+                >
+                  <div className="room-sidebar-heading">
+                    <div>
+                      <p className="section-eyebrow">PRIVATE ROOM</p>
+                      <h2>Room details</h2>
                     </div>
-                    <div className="invite-copy">
-                      <p>Share this link or scan the code to invite your peer.</p>
-                      <button
-                        className="button button-secondary copy-button"
-                        onClick={copyShareLink}
-                      >
-                        {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-                        {copied ? "Link copied" : "Copy invite link"}
-                      </button>
+                    <button className="icon-button" onClick={reset} aria-label="Leave room">
+                      <X aria-hidden />
+                    </button>
+                  </div>
+                  <div className="room-invite-card">
+                    <div className="room-code-label">ROOM CODE</div>
+                    <div className="room-code">{roomCode}</div>
+                    {shareUrl && (
+                      <div className="invite-details">
+                        <div className="qr-box">
+                          {qr ? (
+                            <img src={qr} alt="QR code to join this room" />
+                          ) : (
+                            <QrCode aria-hidden />
+                          )}
+                        </div>
+                        <div className="invite-copy">
+                          <p>Share this link or scan the code to invite your peer.</p>
+                          <button
+                            className="button button-secondary copy-button"
+                            onClick={copyShareLink}
+                          >
+                            {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+                            {copied ? "Link copied" : "Copy invite link"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  <div className="privacy-note">
+                    <ShieldCheck aria-hidden />
+                    <div>
+                      <strong>
+                        {channelReady ? "Peer connection is ready" : "Waiting for your peer"}
+                      </strong>
+                      <p>{fingerprint || "Messages and files travel directly between browsers."}</p>
                     </div>
                   </div>
-                )}
-              </div>
-              <div className="privacy-note">
-                <ShieldCheck aria-hidden />
-                <div>
-                  <strong>
-                    {channelReady ? "Peer connection is ready" : "Waiting for your peer"}
-                  </strong>
-                  <p>{fingerprint || "Messages and files travel directly between browsers."}</p>
-                </div>
-              </div>
-              <TransferPanel
-                transfers={transfers}
-                files={files}
-                channelReady={channelReady}
-                onPause={(transferId) => transferRef.current?.pause(transferId)}
-                onResume={(transferId) => transferRef.current?.resume(transferId)}
-                onCancel={(transferId) => transferRef.current?.cancel(transferId)}
-              />
-              <HistoryList history={history} compact />
-            </aside>
+                  <TransferPanel
+                    transfers={transfers}
+                    files={files}
+                    channelReady={channelReady}
+                    onPause={(transferId) => transferRef.current?.pause(transferId)}
+                    onResume={(transferId) => transferRef.current?.resume(transferId)}
+                    onCancel={(transferId) => transferRef.current?.cancel(transferId)}
+                  />
+                  <HistoryList history={history} compact />
+                </motion.aside>
+              )}
+            </AnimatePresence>
 
             <section className="conversation-panel">
               <ChatPanel
@@ -616,11 +638,17 @@ function buildSmartDraft(files: File[], transfers: TransferProgress[]): string {
 function Header({
   status,
   theme,
-  onToggleTheme
+  onToggleTheme,
+  roomCode = "",
+  transfersOpen = false,
+  onToggleTransfers
 }: {
   status: string;
   theme: Theme;
   onToggleTheme(): void;
+  roomCode?: string;
+  transfersOpen?: boolean;
+  onToggleTransfers?: () => void;
 }) {
   const statusText = status.toLowerCase();
   const statusTone = statusText.includes("disconnected")
@@ -638,6 +666,31 @@ function Header({
         <span>sharely</span>
       </a>
       <div className="header-controls">
+        {roomCode && (
+          <>
+            <button
+              className="room-header-code"
+              type="button"
+              aria-label={`Copy room code ${roomCode}`}
+              onClick={() =>
+                void navigator.clipboard?.writeText(`${window.location.origin}/r/${roomCode}`)
+              }
+            >
+              /r/{roomCode}
+            </button>
+            {onToggleTransfers && (
+              <button
+                className="workspace-toggle"
+                type="button"
+                onClick={onToggleTransfers}
+                aria-pressed={transfersOpen}
+              >
+                <PanelRight aria-hidden />
+                <span>Transfers</span>
+              </button>
+            )}
+          </>
+        )}
         <div className="connection-status">
           <span className={`status-indicator ${statusTone}`} aria-hidden="true" />
           <span role="status">{status}</span>
