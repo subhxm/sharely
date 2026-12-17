@@ -1,5 +1,20 @@
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
-import { ArrowRight, Gamepad2, Globe2, LockKeyhole, Plus, RefreshCw, Users } from "lucide-react";
+import {
+  ArrowRight,
+  Boxes,
+  Crown,
+  Dices,
+  Globe2,
+  Grid3X3,
+  Library,
+  LockKeyhole,
+  Plus,
+  RefreshCw,
+  ScanSearch,
+  Shapes,
+  TextCursorInput,
+  Users
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
   GAME_CATALOG,
@@ -12,6 +27,19 @@ import type { GameRoomListing } from "../shared/protocol";
 import { createGameRoom, getGameRoom, listPublicGameRooms } from "./lib/api";
 
 const categories: ("All" | GameCategory)[] = ["All", "Board", "Strategy", "Quick play", "Word"];
+
+const gameIcons: Record<GameId, typeof Dices> = {
+  ludo: Dices,
+  "snakes-and-ladders": Dices,
+  chess: Crown,
+  "tic-tac-toe": Grid3X3,
+  "connect-four": Shapes,
+  checkers: Crown,
+  "dots-and-boxes": Boxes,
+  "word-chain": TextCursorInput,
+  "secret-word": ScanSearch,
+  "category-round": Library
+};
 
 const descriptions: Record<GameId, string> = {
   ludo: "A familiar race to the finish. Roll, move, and send rivals home.",
@@ -150,9 +178,12 @@ export function GamesHome({ onEnterRoom }: GamesHomeProps) {
                   onClick={() => chooseGame(game.id)}
                   aria-pressed={selectedGame === game.id}
                 >
-                  <span className="game-card-topline">
+                  <span className={`game-card-topline game-card-tone-${index % 5}`}>
                     <span className="game-card-category">{game.category}</span>
-                    <Gamepad2 aria-hidden />
+                    {(() => {
+                      const GameIcon = gameIcons[game.id];
+                      return <GameIcon aria-hidden />;
+                    })()}
                   </span>
                   <strong>{game.name}</strong>
                   <span className="game-card-description">{descriptions[game.id]}</span>

@@ -266,9 +266,34 @@ function SnakesAndLadders({
           const markers = Object.entries(state.positions)
             .filter(([, value]) => value === number)
             .map(([id]) => id);
+          const snakeEnds: Record<number, number> = {
+            16: 6,
+            47: 26,
+            49: 11,
+            56: 53,
+            62: 19,
+            64: 60,
+            87: 24,
+            93: 73,
+            95: 75,
+            98: 78
+          };
+          const ladderEnds: Record<number, number> = {
+            1: 38,
+            4: 14,
+            9: 31,
+            21: 42,
+            28: 84,
+            36: 44,
+            51: 67,
+            71: 91,
+            80: 100
+          };
           return (
             <div className="snakes-cell" key={number}>
               <span>{number}</span>
+              {snakeEnds[number] && <b className="snakes-special">S↓{snakeEnds[number]}</b>}
+              {ladderEnds[number] && <b className="snakes-special">L↑{ladderEnds[number]}</b>}
               <div>
                 {markers.map((id) => (
                   <i
@@ -283,6 +308,11 @@ function SnakesAndLadders({
         })}
       </div>
       <div className="dice-controls">
+        {die && (
+          <span className="dice-face" aria-label={`Rolled ${die}`}>
+            {die}
+          </span>
+        )}
         <span>Your piece is on {state.positions[playerId] || "Start"}</span>
         <button
           type="button"
@@ -366,6 +396,11 @@ function Ludo({
         ))}
       </div>
       <div className="dice-controls">
+        {die && (
+          <span className="dice-face" aria-label={`Rolled ${die}`}>
+            {die}
+          </span>
+        )}
         <span>
           {die ? `You rolled ${die}. Choose a piece.` : "Roll a six to bring a piece out."}
         </span>
@@ -435,7 +470,15 @@ function Chess({
               disabled={disabled || state.status !== "playing"}
               aria-label={`${String.fromCharCode(97 + columnIndex)}${8 - rowIndex}${piece ? ` ${piece.color} ${piece.kind}` : ""}`}
             >
-              {piece ? chessGlyph[`${piece.color}-${piece.kind}`] : ""}
+              {piece ? (
+                <span className="chess-piece">{chessGlyph[`${piece.color}-${piece.kind}`]}</span>
+              ) : null}
+              {columnIndex === 7 && <span className="chess-coord">{8 - rowIndex}</span>}
+              {rowIndex === 7 && (
+                <span className="chess-coord chess-coord-file">
+                  {String.fromCharCode(97 + columnIndex)}
+                </span>
+              )}
             </button>
           );
         })
