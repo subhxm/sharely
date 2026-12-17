@@ -72,7 +72,9 @@ export function App() {
   const [chatDraft, setChatDraft] = useState("");
   const [channelReady, setChannelReady] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [transfersOpen, setTransfersOpen] = useState(true);
+  const [transfersOpen, setTransfersOpen] = useState(() =>
+    window.matchMedia("(min-width: 768px)").matches
+  );
   const [localPeerId, setLocalPeerId] = useState("");
   const signalingRef = useRef<SignalingSession | null>(null);
   const peerRef = useRef<PeerRuntime | null>(null);
@@ -147,7 +149,9 @@ export function App() {
   async function connect(code: string) {
     let runtime: PeerRuntime | undefined;
     const pendingSignals: SignalServerMessage[] = [];
-    const signaling = await connectSignaling(code, handleSignalMessage, setStatus);
+    const signaling = await connectSignaling(code, handleSignalMessage, setStatus, (err) =>
+      setError(err.message)
+    );
     signalingRef.current = signaling;
     setLocalPeerId(signaling.peerId);
 
@@ -684,6 +688,7 @@ function Header({
                 type="button"
                 onClick={onToggleTransfers}
                 aria-pressed={transfersOpen}
+                aria-label="Transfers"
               >
                 <PanelRight aria-hidden />
                 <span>Transfers</span>

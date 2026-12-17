@@ -4,9 +4,19 @@ import { deriveSession, type DerivedSession, type SessionKeys } from "./crypto";
 import type { SignalingSession } from "./signaling";
 
 export interface PeerRuntime {
-  connection: RTCPeerConnection;
+  connection: PeerConnection;
   channel: RTCDataChannel;
   session: DerivedSession;
+  pendingCandidates: RTCIceCandidateInit[];
+}
+
+interface PeerConnection {
+  remoteDescription: RTCSessionDescription | null;
+  setRemoteDescription(description: RTCSessionDescriptionInit): Promise<void>;
+  createAnswer(): Promise<RTCSessionDescriptionInit>;
+  setLocalDescription(description?: RTCSessionDescriptionInit): Promise<void>;
+  addIceCandidate(candidate?: RTCIceCandidateInit | RTCIceCandidate | null): Promise<void>;
+  close(): void;
 }
 
 export async function createPeerRuntime(
@@ -47,26 +57,40 @@ export async function createPeerRuntime(
     signaling.send({ type: "offer", from: signaling.peerId, to: remotePeer.peerId, sdp: offer });
   }
 
-  return { connection, channel, session };
+  return { connection, channel, session, pendingCandidates: [] };
 }
 
 export async function handleSignal(
   message: SignalServerMessage,
-  runtime: PeerRuntime | undefined,
-  signaling: SignalingSession,
+  runtime: Pick<PeerRuntime, "connection" | "pendingCandidates"> | undefined,
+  signaling: Pick<SignalingSession, "peerId" | "send">,
   remotePeerId: string
 ): Promise<void> {
   if (!runtime) return;
   if (message.type === "offer") {
     await runtime.connection.setRemoteDescription(message.sdp);
+    await addPendingCandidates(runtime);
     const answer = await runtime.connection.createAnswer();
     await runtime.connection.setLocalDescription(answer);
     signaling.send({ type: "answer", from: signaling.peerId, to: remotePeerId, sdp: answer });
   }
   if (message.type === "answer") {
     await runtime.connection.setRemoteDescription(message.sdp);
+    await addPendingCandidates(runtime);
   }
   if (message.type === "ice-candidate") {
-    await runtime.connection.addIceCandidate(message.candidate);
+    if (runtime.connection.remoteDescription) {
+      await runtime.connection.addIceCandidate(message.candidate);
+    } else {
+      runtime.pendingCandidates.push(message.candidate);
+    }
+  }
+}
+
+async function addPendingCandidates(
+  runtime: Pick<PeerRuntime, "connection" | "pendingCandidates">
+): Promise<void> {
+  for (const candidate of runtime.pendingCandidates.splice(0)) {
+    await runtime.connection.addIceCandidate(candidate);
   }
 }

@@ -43,3 +43,39 @@ test("shows the game library and room setup flow", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Create Chess" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Create game room" })).toBeVisible();
 });
+
+test("creates a room, connects a peer, and delivers a chat message", async ({ page, context }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Create a room" }).click();
+  await page.waitForURL(/\/r\/[A-Z0-9]{6}$/);
+  await expect(page.getByRole("textbox", { name: "Chat message" })).toBeDisabled();
+  const roomUrl = page.url();
+  const peerPage = await context.newPage();
+
+  try {
+    await peerPage.goto(roomUrl);
+    await expect(page.getByRole("textbox", { name: "Chat message" })).toBeEnabled({
+      timeout: 20_000
+    });
+    await expect(peerPage.getByRole("textbox", { name: "Chat message" })).toBeEnabled({
+      timeout: 20_000
+    });
+
+    await peerPage.getByRole("textbox", { name: "Chat message" }).fill("Hello from the second peer");
+    const sendButton = peerPage.getByRole("button", { name: "Send", exact: true });
+    await expect(sendButton).toBeEnabled({ timeout: 5_000 });
+    await sendButton.click({ timeout: 5_000 });
+    await expect(page.getByRole("log", { name: "Chat messages" })).toContainText(
+      "Hello from the second peer"
+    );
+  } finally {
+    await peerPage.close();
+    if (page.url().includes("/r/")) {
+      const transfersToggle = page.getByRole("button", { name: "Transfers" });
+      if ((await transfersToggle.getAttribute("aria-pressed")) !== "true") {
+        await transfersToggle.click();
+      }
+      await page.getByRole("button", { name: "Leave room" }).click();
+    }
+  }
+});

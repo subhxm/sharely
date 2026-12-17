@@ -416,7 +416,8 @@ export function GameRoom({
         const signaling = await connectSignaling(
           normalizedCode,
           (message) => signalHandlerRef.current(message),
-          setStatus
+          setStatus,
+          (reason) => setError(reason.message)
         );
         if (!active) {
           signaling.close();

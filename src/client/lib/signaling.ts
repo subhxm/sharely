@@ -13,15 +13,19 @@ export interface SignalingSession {
 
 export async function connectSignaling(
   roomCode: string,
-  onMessage: (message: SignalServerMessage) => void,
-  onStatus: (status: string) => void
+  onMessage: (message: SignalServerMessage) => void | Promise<void>,
+  onStatus: (status: string) => void,
+  onError: (error: Error) => void
 ): Promise<SignalingSession> {
   const peerId = makePeerId();
   const keys = await createSessionKeys();
   const socket = new WebSocket(socketUrl(roomCode));
 
   await new Promise<void>((resolve, reject) => {
-    const timeout = window.setTimeout(() => reject(new Error("Signalling timed out.")), 10_000);
+    const timeout = window.setTimeout(() => {
+      socket.close();
+      reject(new Error("Signalling timed out."));
+    }, 10_000);
     socket.onopen = () => {
       window.clearTimeout(timeout);
       socket.send(JSON.stringify({ type: "join", roomCode, peerId, publicKey: keys.publicKey, role: "peer" }));
@@ -34,7 +38,17 @@ export async function connectSignaling(
     };
   });
 
-  socket.onmessage = (event) => onMessage(JSON.parse(event.data as string) as SignalServerMessage);
+  socket.onerror = () => onError(new Error("Signalling connection failed."));
+  socket.onmessage = (event) => {
+    try {
+      const message = JSON.parse(event.data as string) as SignalServerMessage;
+      void Promise.resolve(onMessage(message)).catch((reason: unknown) => {
+        onError(reason instanceof Error ? reason : new Error("Could not process a signalling message."));
+      });
+    } catch {
+      onError(new Error("Received a malformed signalling message."));
+    }
+  };
   socket.onclose = () => onStatus("Signalling closed");
 
   return {
